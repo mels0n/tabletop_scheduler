@@ -7,6 +7,7 @@ import rehypeRaw from 'rehype-raw';
 import { Metadata } from 'next';
 import Link from 'next/link';
 import { publicConfig } from "@/shared/config/public";
+import { formatPostDate } from "@/shared/lib/locale-date";
 
 // Slugs outside generateStaticParams (unbuilt or unpublished posts) 404 instead of rendering on demand.
 export const dynamicParams = false;
@@ -106,7 +107,7 @@ export default async function BlogPost(props: Props) {
                         </span>
                         <span aria-hidden>·</span>
                         <time dateTime={post.date}>
-                            {new Date(post.date).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}
+                            {formatPostDate(post.date)}
                         </time>
                         <div className="flex gap-2">
                             {post.tags.map(tag => (

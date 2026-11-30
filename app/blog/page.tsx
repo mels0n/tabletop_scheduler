@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { getAllPosts } from '@/shared/lib/blog';
 import { Metadata } from 'next';
 import { publicConfig } from "@/shared/config/public";
+import { formatPostDate } from "@/shared/lib/locale-date";
 
 export const metadata: Metadata = {
     title: 'Blog: D&D Scheduling Tips & MTG Logistics',
@@ -66,7 +67,7 @@ export default function BlogIndex() {
                                     </h2>
                                 </Link>
                                 <time className="text-sm text-mist tabular-nums shrink-0">
-                                    {new Date(post.date).toLocaleDateString()}
+                                    {formatPostDate(post.date)}
                                 </time>
                             </div>
 

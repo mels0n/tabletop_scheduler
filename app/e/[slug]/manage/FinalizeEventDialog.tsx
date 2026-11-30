@@ -109,7 +109,7 @@ export function FinalizeEventDialog({ open, onClose, slug, slotId, potentialHost
                                                 className="hidden"
                                             />
                                             {selectedHostId === host.id.toString() && <Check className="w-4 h-4 text-gold-bright" />}
-                                            <span className="font-medium">{host.name}</span>
+                                            <span translate="no" className="font-medium">{host.name}</span>
                                         </label>
                                     ))}
                                     {potentialHosts.length === 0 && (

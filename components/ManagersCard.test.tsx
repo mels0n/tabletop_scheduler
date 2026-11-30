@@ -55,6 +55,12 @@ describe('ManagersCard', () => {
         expect(screen.getAllByRole('button', { name: 'Reissue link' })).toHaveLength(2);
     });
 
+    it('marks names as untranslatable for page translation', () => {
+        renderCard({ coManagers: [{ ...sam, participantId: 7, participantName: 'Pat' }, kim] });
+        expect(screen.getByText('Kim').getAttribute('translate')).toBe('no');
+        expect(screen.getByText('Pat').getAttribute('translate')).toBe('no');
+    });
+
     it('marks the owner row "You" for the owner and the viewer row for a co-manager', () => {
         const { unmount } = renderCard();
         expect(screen.getAllByText('You')).toHaveLength(1);
@@ -68,7 +74,8 @@ describe('ManagersCard', () => {
 
     it('labels a co-manager promoted from a player', () => {
         renderCard({ coManagers: [{ ...sam, participantId: 7, participantName: 'Pat' }, kim] });
-        expect(screen.getAllByText(/Player: Pat/)).toHaveLength(1);
+        expect(screen.getAllByText('Pat')).toHaveLength(1);
+        expect(screen.getByText('Pat').closest('p')?.textContent).toMatch(/Player: Pat/);
         expect(screen.queryAllByText(/Player:/)).toHaveLength(1);
     });
 
@@ -95,6 +102,7 @@ describe('ManagersCard', () => {
         await waitFor(() => expect(addCoManager).toHaveBeenCalledWith('evt', 'Lee'));
         const link = (await screen.findByLabelText('Admin link for Lee')) as HTMLInputElement;
         expect(link.value).toBe('https://tt.example/api/event/evt/auth?token=abc');
+        for (const el of screen.getAllByText('Lee')) expect(el.getAttribute('translate')).toBe('no');
         expect(screen.getByText(/works like their own admin link/)).toBeTruthy();
         expect(screen.getByText(/Share it privately/)).toBeTruthy();
         expect(screen.getByRole('button', { name: /Copy/ })).toBeTruthy();

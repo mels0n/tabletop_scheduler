@@ -8,6 +8,8 @@ import {
 import { ChevronLeft, ChevronRight, Check, HelpCircle, X, Info, Loader2, Home } from "lucide-react";
 import { clsx } from "clsx";
 import { ClientDate, ClientTimezone } from "./ClientDate";
+import { formatLocaleDate, weekdayLabels } from "@/shared/lib/locale-date";
+import { useReaderLocale } from "@/shared/lib/hooks/useReaderLocale";
 
 interface Slot {
     id: number;
@@ -57,8 +59,6 @@ const BRUSH_CONFIG: { pref: Preference; label: string; sub: string; icon: React.
     },
 ];
 
-const DAY_LABELS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
-
 function slotColor(pref: string | undefined) {
     if (pref === "YES") return "bg-yes text-on-yes";
     if (pref === "MAYBE") return "bg-maybe text-on-maybe";
@@ -76,6 +76,7 @@ export function QuickSelectionCalendar({
     canHost,
     onCanHostChange,
 }: QuickSelectionCalendarProps) {
+    const locale = useReaderLocale();
     const [brush, setBrush] = useState<Preference>("YES");
     const [hostBrush, setHostBrush] = useState(false);
     const [viewDate, setViewDate] = useState(() => {
@@ -289,14 +290,14 @@ export function QuickSelectionCalendar({
                         {slotsBeforeCount > 0 && (
                             <span className="text-xs font-medium truncate">
                                 {prevMonthCount > 0
-                                    ? `${format(prevMonth, "MMM")} (${prevMonthCount})`
+                                    ? `${formatLocaleDate(prevMonth, "monthShort", locale)} (${prevMonthCount})`
                                     : `${slotsBeforeCount} earlier`}
                             </span>
                         )}
                     </button>
 
                     <span className="font-display text-lg font-semibold text-parchment shrink-0">
-                        {format(viewDate, "MMMM yyyy")}
+                        {formatLocaleDate(viewDate, "monthYear", locale)}
                         <ClientTimezone className="ml-1.5 text-xs font-normal text-mist" />
                     </span>
 
@@ -315,7 +316,7 @@ export function QuickSelectionCalendar({
                         {slotsAfterCount > 0 && (
                             <span className="text-xs font-medium truncate">
                                 {nextMonthCount > 0
-                                    ? `${format(nextMonth, "MMM")} (${nextMonthCount})`
+                                    ? `${formatLocaleDate(nextMonth, "monthShort", locale)} (${nextMonthCount})`
                                     : `${slotsAfterCount} later`}
                             </span>
                         )}
@@ -325,8 +326,8 @@ export function QuickSelectionCalendar({
 
                 {/* Weekday headers */}
                 <div className="grid grid-cols-7 mb-1">
-                    {DAY_LABELS.map((d) => (
-                        <div key={d} className="text-center text-xs text-mist font-medium py-1">
+                    {weekdayLabels(locale).map((d, i) => (
+                        <div key={i} className="text-center text-xs text-mist font-medium py-1">
                             {d}
                         </div>
                     ))}
@@ -382,7 +383,7 @@ export function QuickSelectionCalendar({
                                                 {canHost[slot.id] && (
                                                     <Home className="absolute top-0.5 right-0.5 w-2.5 h-2.5 sm:w-3 sm:h-3 opacity-90" aria-label="Can host" />
                                                 )}
-                                                <ClientDate date={slot.startTime} formatStr="ha" className="lowercase" />
+                                                <ClientDate date={slot.startTime} format="hourCompact" />
                                             </div>
                                         ))}
                                     </div>

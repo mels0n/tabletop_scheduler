@@ -125,7 +125,7 @@ export function ManageParticipants({ slug, participants, coManagerParticipantIds
                             </div>
                             <div>
                                 <div className="font-medium text-parchment">
-                                    {p.name}
+                                    <span translate="no">{p.name}</span>
                                     {p.telegramHandle && <span className="ml-2 text-xs text-gold-bright font-normal">{p.telegramHandle}</span>}
                                 </div>
                             </div>

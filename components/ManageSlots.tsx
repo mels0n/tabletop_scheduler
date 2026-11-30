@@ -231,9 +231,9 @@ export function ManageSlots({ slug, slots }: ManageSlotsProps) {
                         ) : (
                             <div className="flex items-center justify-between">
                                 <div className="text-sm text-parchment-2">
-                                    <ClientDate date={slot.startTime} formatStr="P, p" />
+                                    <ClientDate date={slot.startTime} format="dateTime" />
                                     <span className="text-mist mx-2">to</span>
-                                    <ClientDate date={slot.endTime} formatStr="p" />
+                                    <ClientDate date={slot.endTime} format="time" />
                                     <ClientTimezone className="ml-1 text-mist" />
                                 </div>
                                 <div className="flex items-center gap-1">

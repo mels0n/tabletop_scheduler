@@ -75,3 +75,32 @@ describe('VotingInterface: Discord log in link', () => {
         expect(screen.getByRole('link', { name: /Log in/i }).getAttribute('href')).toBe('/api/auth/discord?flow=login&returnTo=%2Fe%2Fevt');
     });
 });
+
+describe('VotingInterface: page translation', () => {
+    it('marks chat handles as untranslatable', () => {
+        render(
+            <VotingInterface
+                eventId={1}
+                slug="evt"
+                minPlayers={1}
+                initialSlots={[slot]}
+                participants={[]}
+                isTelegramSynced
+                isDiscordSynced
+                telegramIdentity={{ handle: 'sam_t' }}
+                discordIdentity={{ username: 'sam#1' }}
+                discordLoginEnabled={false}
+            />,
+        );
+        for (const text of ['@sam_t', 'sam#1']) {
+            const els = screen.getAllByText(text, { selector: 'span' });
+            expect(els.length).toBeGreaterThan(0);
+            for (const el of els) expect(el.getAttribute('translate')).toBe('no');
+        }
+    });
+
+    it('keeps each live vote count in its own element', () => {
+        render(<VotingInterface eventId={1} slug="evt" minPlayers={1} initialSlots={[{ ...slot, counts: { yes: 4, maybe: 2, no: 1 } }]} participants={[]} discordLoginEnabled={false} />);
+        expect(screen.getByText('4').tagName).toBe('SPAN');
+    });
+});

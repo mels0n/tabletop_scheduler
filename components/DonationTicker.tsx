@@ -66,7 +66,7 @@ export default function DonationTicker({ donations }: DonationTickerProps) {
       key={i}
       className="inline-flex items-center gap-2 px-4 py-1.5 bg-surface-2 border border-line rounded-control text-xs whitespace-nowrap flex-shrink-0"
     >
-      <strong className="text-parchment font-semibold">{d.name}</strong>
+      <strong translate="no" className="text-parchment font-semibold">{d.name}</strong>
       {d.message && (
         <em className="text-mist font-normal">&ldquo;{truncate(d.message)}&rdquo;</em>
       )}

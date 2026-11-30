@@ -93,7 +93,7 @@ export function Footer() {
                         {isHosted ? (
                             <span>&copy; {new Date().getFullYear()} <a href="https://chris.melson.us/" target="_blank" rel="noopener noreferrer author me" className="hover:text-gold-bright transition-colors">Christopher Melson</a>. All rights reserved.</span>
                         ) : (
-                            <span>&copy; {new Date().getFullYear()} Tabletop Time</span>
+                            <span>&copy; {new Date().getFullYear()} <span translate="no">Tabletop Time</span></span>
                         )}
                     </div>
                     {isHosted && <UntapBadge type="Powered" />}

@@ -217,7 +217,7 @@ export function ManagersCard({
                     return (
                         <li key={cm.id} className="p-3 bg-field rounded-control border border-line space-y-2">
                             <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-medium text-parchment break-all">{cm.name}</span>
+                                <span translate="no" className="font-medium text-parchment break-all">{cm.name}</span>
                                 {isSelf && <span className="text-xs text-gold-bright font-semibold">You</span>}
                                 <span className="flex flex-wrap items-center gap-1.5 ml-auto">
                                     {cm.hasTelegram && <SyncBadge variant="telegram" />}
@@ -226,10 +226,10 @@ export function ManagersCard({
                             </div>
                             <p className="text-xs text-mist">
                                 {cm.addedByViewer ? "Added by you" : `Added by ${cm.addedByName ?? "the original manager"}`}
-                                {cm.participantName && <>{" · "}Player: {cm.participantName}</>}
+                                {cm.participantName && <>{" · "}Player: <span translate="no">{cm.participantName}</span></>}
                                 {" · "}
                                 {cm.lastUsedAt ? (
-                                    <>Link last opened <ClientDate date={cm.lastUsedAt} formatStr="PP" /></>
+                                    <>Link last opened <ClientDate date={cm.lastUsedAt} format="monthDayYear" /></>
                                 ) : (
                                     "Link not opened yet"
                                 )}
