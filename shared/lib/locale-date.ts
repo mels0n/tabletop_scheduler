@@ -73,15 +73,19 @@ function formatterFor(locale: string, preset: Exclude<DatePreset, "hourCompact">
 
 /**
  * A compact hour for tight calendar cells: "3p" or "10a" in 12-hour locales, the bare
- * hour ("15") in 24-hour locales.
+ * hour ("15") in 24-hour locales. A 12-hour locale whose day period is not a Latin AM/PM
+ * (Korean, Traditional Chinese) gets the full localized hour instead, since a single
+ * character of its day period would be meaningless.
  */
 function formatHourCompact(date: Date, locale: string): string {
     const formatter = formatterFor(locale, "hour");
     const parts = formatter.formatToParts(date);
     const hour = parts.find((p) => p.type === "hour")?.value ?? "";
-    const hourCycle = formatter.resolvedOptions().hourCycle;
-    if (hourCycle !== "h11" && hourCycle !== "h12") return hour;
+    const { hourCycle, hour12 } = formatter.resolvedOptions();
+    const twelveHour = hourCycle ? hourCycle === "h11" || hourCycle === "h12" : hour12 === true;
+    if (!twelveHour) return hour;
     const period = parts.find((p) => p.type === "dayPeriod")?.value ?? "";
+    if (!/^[ap]/i.test(period)) return formatter.format(date);
     return `${hour}${period.charAt(0).toLowerCase()}`;
 }
 

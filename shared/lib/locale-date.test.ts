@@ -38,6 +38,16 @@ describe('formatLocaleDate', () => {
         expect(formatLocaleDate(new Date(2026, 10, 12, 10), 'hourCompact', 'en-US')).toBe('10a');
         expect(formatLocaleDate(new Date(2026, 10, 12, 15), 'hourCompact', 'de-DE')).toBe('15');
     });
+
+    it('uses the full localized hour when the day period is not a Latin AM/PM', () => {
+        const date = new Date(2026, 10, 12, 15);
+        // Both are 12-hour locales whose day period is not Latin (오후, 下午).
+        for (const locale of ['ko-KR', 'zh-TW']) {
+            const compact = formatLocaleDate(date, 'hourCompact', locale);
+            expect(compact).toBe(formatLocaleDate(date, 'hour', locale));
+            expect(compact).not.toMatch(/^\d+\D$/);
+        }
+    });
 });
 
 describe('weekdayLabels', () => {
