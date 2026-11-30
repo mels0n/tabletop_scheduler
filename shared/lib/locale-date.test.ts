@@ -38,6 +38,42 @@ describe('formatLocaleDate', () => {
         expect(formatLocaleDate(new Date(2026, 10, 12, 10), 'hourCompact', 'en-US')).toBe('10a');
         expect(formatLocaleDate(new Date(2026, 10, 12, 15), 'hourCompact', 'de-DE')).toBe('15');
     });
+
+    it('shortens a Latin AM/PM in other locales too', () => {
+        expect(formatLocaleDate(new Date(2026, 10, 12, 15), 'hourCompact', 'hi-IN')).toBe('3p');
+        expect(formatLocaleDate(new Date(2026, 10, 12, 9), 'hourCompact', 'es-US')).toBe('9a');
+    });
+
+    it('uses the full localized hour when the day period is not a Latin AM/PM', () => {
+        const afternoon = new Date(2026, 10, 12, 15);
+        const morning = new Date(2026, 10, 12, 9);
+        expect(formatLocaleDate(afternoon, 'hourCompact', 'ko-KR')).toBe('오후 3시');
+        expect(formatLocaleDate(afternoon, 'hourCompact', 'zh-TW')).toBe('下午3時');
+        // Malay "PG" (morning) and "PTG" (afternoon) both start with "p"; neither may become "9p".
+        expect(formatLocaleDate(morning, 'hourCompact', 'ms')).toBe(formatLocaleDate(morning, 'hour', 'ms'));
+        expect(formatLocaleDate(morning, 'hourCompact', 'ms')).not.toBe('9p');
+        expect(formatLocaleDate(afternoon, 'hourCompact', 'ar-EG')).toBe(formatLocaleDate(afternoon, 'hour', 'ar-EG'));
+    });
+
+    describe('when the engine reports no hourCycle', () => {
+        afterEach(() => {
+            vi.restoreAllMocks();
+        });
+
+        it('falls back to hour12 to decide 12-hour vs 24-hour', () => {
+            const real = Intl.DateTimeFormat.prototype.resolvedOptions;
+            const date = new Date(2026, 10, 12, 15);
+            vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(function (this: Intl.DateTimeFormat) {
+                return { ...real.call(this), hourCycle: undefined, hour12: true };
+            });
+            expect(formatLocaleDate(date, 'hourCompact', 'en-US')).toBe('3p');
+            vi.restoreAllMocks();
+            vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockImplementation(function (this: Intl.DateTimeFormat) {
+                return { ...real.call(this), hourCycle: undefined, hour12: false };
+            });
+            expect(formatLocaleDate(date, 'hourCompact', 'en-US')).toBe('3');
+        });
+    });
 });
 
 describe('weekdayLabels', () => {

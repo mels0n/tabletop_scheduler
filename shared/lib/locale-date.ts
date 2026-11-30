@@ -73,16 +73,22 @@ function formatterFor(locale: string, preset: Exclude<DatePreset, "hourCompact">
 
 /**
  * A compact hour for tight calendar cells: "3p" or "10a" in 12-hour locales, the bare
- * hour ("15") in 24-hour locales.
+ * hour ("15") in 24-hour locales. A 12-hour locale whose day period is not a Latin AM/PM
+ * (Korean "오후", Traditional Chinese "下午", Malay "PG"/"PTG") gets the full localized hour
+ * instead, since a single character of its day period would be meaningless or wrong.
  */
 function formatHourCompact(date: Date, locale: string): string {
     const formatter = formatterFor(locale, "hour");
     const parts = formatter.formatToParts(date);
     const hour = parts.find((p) => p.type === "hour")?.value ?? "";
-    const hourCycle = formatter.resolvedOptions().hourCycle;
-    if (hourCycle !== "h11" && hourCycle !== "h12") return hour;
+    const { hourCycle, hour12 } = formatter.resolvedOptions();
+    const twelveHour = hourCycle ? hourCycle === "h11" || hourCycle === "h12" : hour12 === true;
+    if (!twelveHour) return hour;
     const period = parts.find((p) => p.type === "dayPeriod")?.value ?? "";
-    return `${hour}${period.charAt(0).toLowerCase()}`;
+    // Only a real AM/PM marker ("AM", "pm", "a.m.", "p. m.") shortens to one letter.
+    const amPm = /^([ap])\.?\s?m\b/i.exec(period);
+    if (!amPm) return formatter.format(date);
+    return `${hour}${amPm[1].toLowerCase()}`;
 }
 
 /** Formats a date with a preset in the given locale (default: the reader's). */
