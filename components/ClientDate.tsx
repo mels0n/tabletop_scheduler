@@ -1,18 +1,18 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { format } from "date-fns";
+import { formatLocaleDate, readerLocale, type DatePreset } from "@/shared/lib/locale-date";
 
 /**
  * @interface ClientDateProps
  * @description Props for the ClientDate component.
  * @property {Date | string | number} date - The date value to format.
- * @property {string} formatStr - The date-fns format string (e.g., 'PPP').
+ * @property {DatePreset} format - Named Intl preset, rendered in the reader's own locale.
  * @property {string} [className] - Optional CSS classes for the container span.
  */
 interface ClientDateProps {
     date: Date | string | number;
-    formatStr: string;
+    format: DatePreset;
     className?: string;
 }
 
@@ -25,7 +25,7 @@ interface ClientDateProps {
  * @param {ClientDateProps} props - Component props.
  * @returns {JSX.Element | null} The formatted date string wrapped in a span, or null if not mounted.
  */
-export function ClientDate({ date, formatStr, className }: ClientDateProps) {
+export function ClientDate({ date, format, className }: ClientDateProps) {
     // Intent: Track mounting status to determine when it's safe to render the localized date.
     const [mounted, setMounted] = useState(false);
 
@@ -40,7 +40,7 @@ export function ClientDate({ date, formatStr, className }: ClientDateProps) {
 
     return (
         <span className={className}>
-            {format(new Date(date), formatStr)}
+            {formatLocaleDate(date, format)}
         </span>
     );
 }
@@ -64,7 +64,7 @@ export function ClientTimezone({ className, parenthesized = true }: { className?
             // but for major US/EU zones usually works. 
             // Better: Intl.DateTimeFormat with timeZoneName: 'short'
 
-            const parts = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' }).formatToParts(new Date());
+            const parts = new Intl.DateTimeFormat(readerLocale(), { timeZoneName: 'short' }).formatToParts(new Date());
             const tzName = parts.find(p => p.type === 'timeZoneName')?.value;
 
             if (tzName) {

@@ -26,7 +26,7 @@ export function Navbar() {
             <div className="max-w-7xl mx-auto px-4 md:px-6 h-16 flex items-center justify-between">
                 <Link href="/" className="flex items-center gap-2.5 font-display font-bold text-xl tracking-[0.01em] text-parchment hover:text-gold-bright transition-colors">
                     <span className="icon-tile size-7" aria-hidden="true"><Dices className="w-4 h-4" /></span>
-                    <span>Tabletop<span className="text-gold">Scheduler</span></span>
+                    <span translate="no">Tabletop<span className="text-gold">Scheduler</span></span>
                 </Link>
 
                 <div className="flex items-center gap-1 md:gap-4">

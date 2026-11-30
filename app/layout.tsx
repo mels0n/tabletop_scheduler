@@ -96,6 +96,7 @@ import { publicConfig } from "@/shared/config/public";
  * @param {React.ReactNode} props.children - The child components (pages) to render.
  */
 import { Footer } from "@/components/Footer";
+import { TranslationGuard } from "@/shared/ui/TranslationGuard";
 
 // ... (existing imports)
 
@@ -110,6 +111,7 @@ export default function RootLayout({
         <html lang="en">
             <body className={`${display.variable} ${text.variable} font-sans min-h-screen flex flex-col bg-ink text-parchment`}>
 
+                <TranslationGuard />
                 <Navbar />
                 <main className="flex-grow">
                     {children}

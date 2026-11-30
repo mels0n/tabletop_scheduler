@@ -66,7 +66,7 @@ export default function BlogIndex() {
                                     </h2>
                                 </Link>
                                 <time className="text-sm text-mist tabular-nums shrink-0">
-                                    {new Date(post.date).toLocaleDateString()}
+                                    {new Date(post.date).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })}
                                 </time>
                             </div>
 

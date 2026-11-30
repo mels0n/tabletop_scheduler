@@ -68,7 +68,8 @@ describe('ManagersCard', () => {
 
     it('labels a co-manager promoted from a player', () => {
         renderCard({ coManagers: [{ ...sam, participantId: 7, participantName: 'Pat' }, kim] });
-        expect(screen.getAllByText(/Player: Pat/)).toHaveLength(1);
+        expect(screen.getAllByText('Pat')).toHaveLength(1);
+        expect(screen.getByText('Pat').closest('p')?.textContent).toMatch(/Player: Pat/);
         expect(screen.queryAllByText(/Player:/)).toHaveLength(1);
     });
 

@@ -225,13 +225,13 @@ export function VotingInterface({ eventId, initialSlots, participants, slug, ser
                             {telegramIdentity && (
                                 <div className="flex items-center gap-2 text-xs bg-surface-2 text-telegram px-2 py-1 rounded-control border border-telegram/50">
                                     <svg className="w-3 h-3 fill-current" viewBox="0 0 24 24"><path d="M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z" /></svg>
-                                    <span>@{telegramIdentity.handle}</span>
+                                    <span translate="no">@{telegramIdentity.handle}</span>
                                 </div>
                             )}
                             {discordIdentity ? (
                                 <div className="flex items-center gap-2 text-xs bg-surface-2 text-discord-text px-2 py-1 rounded-control border border-discord/50">
                                     <svg className="w-3 h-3 fill-current" viewBox="0 0 127 96"><path d="M107.7,8.07A105.15,105.15,0,0,0,81.47,0a72.06,72.06,0,0,0-3.36,6.83A97.68,97.68,0,0,0,49,6.83,72.37,72.37,0,0,0,45.64,0,105.89,105.89,0,0,0,19.39,8.09C2.79,32.65-1.71,56.6.54,80.21h0A105.73,105.73,0,0,0,32.71,96.36,77.11,77.11,0,0,0,39.6,85.25a68.42,68.42,0,0,1-10.85-5.18c.91-.66,1.8-1.34,2.66-2a75.57,75.57,0,0,0,64.32,0c.87.71,1.76,1.39,2.66,2a68.68,68.68,0,0,1-10.87,5.19,77,77,0,0,0,6.89,11.1A105.25,105.25,0,0,0,126.6,80.22c.63-23.28-18.68-47.5-35.3-72.15ZM42.45,65.69C36.18,65.69,31,60,31,53s5-12.74,11.43-12.74S54,46,54,53,48.84,65.69,42.45,65.69Zm42.24,0C78.41,65.69,73.25,60,73.25,53s5-12.74,11.44-12.74S96.23,46,96.23,53,91.1,65.69,84.69,65.69Z" /></svg>
-                                    <span>{discordIdentity.username}</span>
+                                    <span translate="no">{discordIdentity.username}</span>
                                 </div>
                             ) : discordLoginEnabled ? (
                                 <a
@@ -430,10 +430,10 @@ export function VotingInterface({ eventId, initialSlots, participants, slug, ser
                                     <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
                                         <div className="text-center sm:text-left">
                                             <div className="font-display font-semibold text-xl text-parchment">
-                                                <ClientDate date={slot.startTime} formatStr="EEEE, MMMM do" />
+                                                <ClientDate date={slot.startTime} format="fullDate" />
                                             </div>
                                             <p className="text-sm text-mist tabular-nums">
-                                                <ClientDate date={slot.startTime} formatStr="h:mm a" /> - <ClientDate date={slot.endTime} formatStr="h:mm a" /> <ClientTimezone className="text-mist ml-1" />
+                                                <ClientDate date={slot.startTime} format="time" /> - <ClientDate date={slot.endTime} format="time" /> <ClientTimezone className="text-mist ml-1" />
                                             </p>
                                             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
                                                 <span className="chip text-yes">{slot.counts.yes} Yes</span>
@@ -536,7 +536,7 @@ export function VotingInterface({ eventId, initialSlots, participants, slug, ser
                                 <div className="size-7 shrink-0 rounded-control bg-surface-2 flex items-center justify-center text-gold-bright font-bold text-xs">
                                     {p.name.substring(0, 2).toUpperCase()}
                                 </div>
-                                <span>{p.name}</span>
+                                <span translate="no">{p.name}</span>
                             </li>
                         ))}
                         {participants.length === 0 && (

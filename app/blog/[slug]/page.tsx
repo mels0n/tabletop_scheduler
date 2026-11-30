@@ -106,7 +106,7 @@ export default async function BlogPost(props: Props) {
                         </span>
                         <span aria-hidden>·</span>
                         <time dateTime={post.date}>
-                            {new Date(post.date).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })}
+                            {new Date(post.date).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })}
                         </time>
                         <div className="flex gap-2">
                             {post.tags.map(tag => (

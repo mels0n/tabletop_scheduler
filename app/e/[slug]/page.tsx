@@ -138,7 +138,7 @@ export default async function EventPage(props: PageProps) {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-3">
-                        <h1 className="heading-display text-3xl md:text-5xl font-bold text-parchment">
+                        <h1 translate="no" className="heading-display text-3xl md:text-5xl font-bold text-parchment">
                             {event.title}
                         </h1>
                         {event.eventType === "CAMPAIGN" && (
@@ -222,10 +222,10 @@ export default async function EventPage(props: PageProps) {
                                                     </div>
                                                     <div className="flex-1 min-w-0">
                                                         <div className="font-semibold text-parchment text-sm">
-                                                            <ClientDate date={session.timeSlot.startTime} formatStr="EEEE, MMMM do, yyyy" />
+                                                            <ClientDate date={session.timeSlot.startTime} format="fullDateYear" />
                                                         </div>
                                                         <div className="text-xs text-mist">
-                                                            <ClientDate date={session.timeSlot.startTime} formatStr="h:mm a" /> – <ClientDate date={session.timeSlot.endTime} formatStr="h:mm a" />
+                                                            <ClientDate date={session.timeSlot.startTime} format="time" /> – <ClientDate date={session.timeSlot.endTime} format="time" />
                                                             <ClientTimezone className="ml-1 text-mist" />
                                                         </div>
                                                     </div>
@@ -244,7 +244,7 @@ export default async function EventPage(props: PageProps) {
                                     {event.location && (
                                         <div className="flex items-center gap-2 text-parchment-2 text-sm border-t border-line pt-4">
                                             <Calendar className="w-4 h-4 text-gold-bright" aria-hidden="true" />
-                                            <span>{event.location}</span>
+                                            <span translate="no">{event.location}</span>
                                         </div>
                                     )}
                                 </div>
@@ -268,7 +268,7 @@ export default async function EventPage(props: PageProps) {
                                                                     : 'bg-surface-2 border-line-strong text-parchment-2'
                                                             }`}
                                                         >
-                                                            {p.id === serverParticipantId ? `${p.name} (you)` : p.name}
+                                                            {p.id === serverParticipantId ? <><span translate="no">{p.name}</span> (you)</> : <span translate="no">{p.name}</span>}
                                                         </span>
                                                     ))}
                                                 </div>
@@ -286,7 +286,7 @@ export default async function EventPage(props: PageProps) {
                                                                         : 'bg-surface border-line text-mist'
                                                                 }`}
                                                             >
-                                                                {p.id === serverParticipantId ? `${p.name} (you)` : p.name}
+                                                                {p.id === serverParticipantId ? <><span translate="no">{p.name}</span> (you)</> : <span translate="no">{p.name}</span>}
                                                             </span>
                                                         ))}
                                                     </div>

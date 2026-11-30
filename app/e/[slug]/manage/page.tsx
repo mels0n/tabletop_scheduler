@@ -269,7 +269,7 @@ export default async function ManageEventPage(props: PageProps) {
                         {/* Event header */}
                         <div>
                             <div className="flex items-start justify-between gap-4 mb-3">
-                                <h1 className="text-2xl font-bold text-parchment break-words leading-snug">{event.title}</h1>
+                                <h1 translate="no" className="text-2xl font-bold text-parchment break-words leading-snug">{event.title}</h1>
                                 <Link
                                     href={`/e/${event.slug}`}
                                     className="shrink-0 px-3 py-1.5 rounded border border-line-strong hover:bg-surface transition-colors text-xs whitespace-nowrap"
@@ -397,9 +397,9 @@ export default async function ManageEventPage(props: PageProps) {
                                                         {i + 1}
                                                     </span>
                                                     <div className="flex-1 min-w-0">
-                                                        <ClientDate date={fs.timeSlot.startTime} formatStr="EEEE, MMMM do" className="font-semibold text-parchment text-sm" />
+                                                        <ClientDate date={fs.timeSlot.startTime} format="fullDate" className="font-semibold text-parchment text-sm" />
                                                         <span className="text-mist text-sm"> at </span>
-                                                        <ClientDate date={fs.timeSlot.startTime} formatStr="h:mm a" className="font-semibold text-parchment text-sm" />
+                                                        <ClientDate date={fs.timeSlot.startTime} format="time" className="font-semibold text-parchment text-sm" />
                                                         <ClientTimezone className="ml-1.5 text-mist font-normal text-xs" />
                                                     </div>
                                                     <div className="flex items-center gap-1.5 shrink-0">
@@ -422,7 +422,7 @@ export default async function ManageEventPage(props: PageProps) {
                                             {event.finalizedHost && (
                                                 <div className="flex items-center gap-2 text-parchment-2">
                                                     <Home className="size-4 text-gold-bright" aria-hidden="true" />
-                                                    <span>Hosted by <span className="font-semibold text-parchment">{event.finalizedHost.name}</span></span>
+                                                    <span>Hosted by <span translate="no" className="font-semibold text-parchment">{event.finalizedHost.name}</span></span>
                                                 </div>
                                             )}
                                             {event.location ? (
@@ -433,7 +433,7 @@ export default async function ManageEventPage(props: PageProps) {
                                                             <div className="font-medium text-mist text-xs uppercase tracking-wide">Location</div>
                                                             <EditLocationModal slug={event.slug} initialLocation={event.location} />
                                                         </div>
-                                                        <div className="text-parchment">{event.location}</div>
+                                                        <div translate="no" className="text-parchment">{event.location}</div>
                                                     </div>
                                                 </div>
                                             ) : (
@@ -462,7 +462,7 @@ export default async function ManageEventPage(props: PageProps) {
                                                     {p.name.substring(0, 2).toUpperCase()}
                                                 </div>
                                                 <div className="font-medium text-parchment">
-                                                    {p.name}
+                                                    <span translate="no">{p.name}</span>
                                                     {p.telegramId && <span className="ml-2 text-xs text-gold-bright font-normal">{p.telegramId}</span>}
                                                 </div>
                                             </li>
@@ -482,7 +482,7 @@ export default async function ManageEventPage(props: PageProps) {
                                                         <div className="w-7 h-7 rounded-control bg-maybe-bg flex items-center justify-center text-maybe font-bold text-xs border border-dashed border-maybe">
                                                             {p.name.substring(0, 2).toUpperCase()}
                                                         </div>
-                                                        <div className="font-medium text-mist">{p.name}</div>
+                                                        <div translate="no" className="font-medium text-mist">{p.name}</div>
                                                     </li>
                                                 ))}
                                             </ul>
@@ -498,9 +498,9 @@ export default async function ManageEventPage(props: PageProps) {
                                         <h2 className="text-2xl font-bold text-yes mb-2">Event Finalized!</h2>
                                         <p className="text-parchment-2 text-lg">
                                             Playing on <br />
-                                            <ClientDate date={finalizedSlot.startTime} formatStr="EEEE, MMMM do" className="font-semibold text-parchment" />
+                                            <ClientDate date={finalizedSlot.startTime} format="fullDate" className="font-semibold text-parchment" />
                                             <span className="text-mist"> at </span>
-                                            <ClientDate date={finalizedSlot.startTime} formatStr="h:mm a" className="font-semibold text-parchment" />
+                                            <ClientDate date={finalizedSlot.startTime} format="time" className="font-semibold text-parchment" />
                                             <ClientTimezone className="ml-1.5 text-mist font-normal text-base" />
                                         </p>
 
@@ -510,7 +510,7 @@ export default async function ManageEventPage(props: PageProps) {
                                                 {event.finalizedHost && (
                                                     <div className="flex items-center gap-2 text-parchment-2">
                                                         <Home className="size-5 text-gold-bright" aria-hidden="true" />
-                                                        <span>Hosted by <span className="font-semibold text-parchment">{event.finalizedHost.name}</span></span>
+                                                        <span>Hosted by <span translate="no" className="font-semibold text-parchment">{event.finalizedHost.name}</span></span>
                                                     </div>
                                                 )}
                                                 {event.location && (
@@ -521,7 +521,7 @@ export default async function ManageEventPage(props: PageProps) {
                                                                 <div className="font-medium text-mist text-xs uppercase tracking-wide">Location</div>
                                                                 <EditLocationModal slug={event.slug} initialLocation={event.location} />
                                                             </div>
-                                                            <div className="text-parchment">{event.location}</div>
+                                                            <div translate="no" className="text-parchment">{event.location}</div>
                                                         </div>
                                                     </div>
                                                 )}
@@ -579,7 +579,7 @@ export default async function ManageEventPage(props: PageProps) {
                                                     </div>
                                                     <div>
                                                         <div className="font-medium text-parchment">
-                                                            {v.participant.name}
+                                                            <span translate="no">{v.participant.name}</span>
                                                             {v.participant.telegramId && <span className="ml-2 text-xs text-gold-bright font-normal">{v.participant.telegramId}</span>}
                                                         </div>
                                                     </div>
@@ -605,7 +605,7 @@ export default async function ManageEventPage(props: PageProps) {
                                                             </div>
                                                             <div>
                                                                 <div className="font-medium text-mist">
-                                                                    {v.participant.name}
+                                                                    <span translate="no">{v.participant.name}</span>
                                                                     {v.participant.telegramId && <span className="ml-2 text-xs text-maybe font-normal">{v.participant.telegramId}</span>}
                                                                 </div>
                                                             </div>
@@ -713,7 +713,7 @@ export default async function ManageEventPage(props: PageProps) {
                                                         <div className="flex-1 min-w-0">
                                                             <div className="flex items-center gap-2 flex-wrap mb-2">
                                                                 <span className="font-display font-semibold text-parchment text-base">
-                                                                    <ClientDate date={slot.startTime} formatStr="EEE, MMM d @ h:mm a" />
+                                                                    <ClientDate date={slot.startTime} format="weekdayMonthDayTime" />
                                                                     <ClientTimezone className="ml-1 text-mist font-normal" />
                                                                 </span>
                                                                 {slot.perfect && (

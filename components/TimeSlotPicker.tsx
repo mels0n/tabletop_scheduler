@@ -2,7 +2,9 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { Plus, X, Calendar as CalendarIcon, Clock } from "lucide-react";
-import { format, parseISO } from "date-fns";
+import { parseISO } from "date-fns";
+import { formatLocaleDate } from "@/shared/lib/locale-date";
+import { useReaderLocale } from "@/shared/lib/hooks/useReaderLocale";
 import { ClientTimezone } from "./ClientDate";
 import { MultiDayCalendar } from "./MultiDayCalendar";
 
@@ -19,6 +21,7 @@ interface TimeSlotPickerProps {
 
 export function TimeSlotPicker({ value, onChange }: TimeSlotPickerProps) {
     const fieldId = useId();
+    const locale = useReaderLocale();
     const [selectedDates, setSelectedDates] = useState<string[]>([]);
     const [showCalendar, setShowCalendar] = useState(false);
     const [start, setStart] = useState("18:00");
@@ -47,7 +50,7 @@ export function TimeSlotPicker({ value, onChange }: TimeSlotPickerProps) {
         selectedDates.length === 0
             ? null
             : selectedDates.length === 1
-                ? format(new Date(selectedDates[0] + "T00:00:00"), "MMM d, yyyy")
+                ? formatLocaleDate(new Date(selectedDates[0] + "T00:00:00"), "monthDayYear", locale)
                 : `${selectedDates.length} days selected`;
 
     const addSlot = () => {
@@ -188,17 +191,17 @@ export function TimeSlotPicker({ value, onChange }: TimeSlotPickerProps) {
                             <div className="flex-1">
                                 <div className="flex items-center gap-2 text-gold-bright font-semibold">
                                     <CalendarIcon className="w-4 h-4" />
-                                    {format(startObj, "EEE, MMM d")}
+                                    {formatLocaleDate(startObj, "weekdayMonthDay", locale)}
                                 </div>
                                 <div className="flex items-center gap-2 text-parchment-2 mt-1">
                                     <Clock className="w-4 h-4 text-mist" />
-                                    {format(startObj, "h:mm a")} - {format(endObj, "h:mm a")}
+                                    {formatLocaleDate(startObj, "time", locale)} - {formatLocaleDate(endObj, "time", locale)}
                                 </div>
                             </div>
                             <button
                                 type="button"
                                 onClick={() => removeSlot(slot.id)}
-                                aria-label={`Remove time slot starting at ${format(startObj, "h:mm a")}`}
+                                aria-label={`Remove time slot starting at ${formatLocaleDate(startObj, "time", locale)}`}
                                 className="absolute top-2 right-2 p-1 text-mist hover:text-no opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                             >
                                 <X className="w-4 h-4" />

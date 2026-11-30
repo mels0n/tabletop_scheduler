@@ -281,7 +281,7 @@ function EventCard({ event, serverEvent, isTelegramSynced, isDiscordSynced }: {
             <div className="flex justify-between items-center">
                 <div>
                     <h3 className="font-semibold text-lg group-hover:text-gold-bright transition-colors flex items-center gap-2">
-                        {event.title}
+                        <span translate="no">{event.title}</span>
                         {event.status === 'CANCELLED' && (
                             <span className="text-xs uppercase font-bold px-2 py-0.5 bg-no-bg text-no rounded-control border border-no">
                                 Cancelled
@@ -290,9 +290,9 @@ function EventCard({ event, serverEvent, isTelegramSynced, isDiscordSynced }: {
                     </h3>
                     <p className="text-xs text-mist tabular-nums mt-1">
                         {event.scheduledDate
-                            ? <ClientDate date={event.scheduledDate} formatStr="MMM d, yyyy" />
+                            ? <ClientDate date={event.scheduledDate} format="monthDayYear" />
                             : (event.status === 'CANCELLED'
-                                ? <>Original Date: <ClientDate date={event.lastVisited} formatStr="MMM d" /></>
+                                ? <>Original Date: <ClientDate date={event.lastVisited} format="monthDay" /></>
                                 : "Draft / Scheduling...")
                         }
                     </p>

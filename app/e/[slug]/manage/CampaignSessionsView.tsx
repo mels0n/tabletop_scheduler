@@ -209,7 +209,7 @@ export function CampaignSessionsView({ slug, groups, minPlayers }: Props) {
                                                 : 'bg-maybe-bg border-maybe text-maybe'
                                         }`}
                                     >
-                                        {p.name}
+                                        <span translate="no">{p.name}</span>
                                     </span>
                                 ))}
                             </div>
@@ -282,9 +282,9 @@ export function CampaignSessionsView({ slug, groups, minPlayers }: Props) {
                                                 </button>
                                             )}
                                             <div className="text-sm shrink-0 mr-1">
-                                                <ClientDate date={slot.startTime} formatStr="EEE, MMM d" className="font-medium text-parchment" />
+                                                <ClientDate date={slot.startTime} format="weekdayMonthDay" className="font-medium text-parchment" />
                                                 <span className="text-mist mx-1.5">@</span>
-                                                <ClientDate date={slot.startTime} formatStr="h:mm a" className="text-parchment-2" />
+                                                <ClientDate date={slot.startTime} format="time" className="text-parchment-2" />
                                                 <ClientTimezone className="ml-1 text-mist" />
                                             </div>
                                             <div className="flex flex-wrap gap-1 flex-1">
@@ -298,7 +298,7 @@ export function CampaignSessionsView({ slug, groups, minPlayers }: Props) {
                                                                 : 'bg-maybe-bg border-maybe text-maybe'
                                                         }`}
                                                     >
-                                                        {v.participant.name}
+                                                        <span translate="no">{v.participant.name}</span>
                                                     </span>
                                                 ))}
                                             </div>
@@ -329,7 +329,7 @@ export function CampaignSessionsView({ slug, groups, minPlayers }: Props) {
                                                                     : 'border-dashed border-line-strong text-mist hover:border-gold hover:text-parchment'
                                                             }`}
                                                         >
-                                                            {isOn ? '' : '+'}{v.participant.name}
+                                                            {isOn ? '' : '+'}<span translate="no">{v.participant.name}</span>
                                                         </button>
                                                     );
                                                 })}
@@ -371,7 +371,7 @@ export function CampaignSessionsView({ slug, groups, minPlayers }: Props) {
                                                         className="hidden"
                                                     />
                                                     {hostId === String(id) && <Check className="w-3 h-3 text-gold-bright" />}
-                                                    {name}
+                                                    <span translate="no">{name}</span>
                                                 </label>
                                             ))}
                                             <label
