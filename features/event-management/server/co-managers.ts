@@ -6,7 +6,7 @@ import Logger from "@/shared/lib/logger";
 import { getBaseUrl } from "@/shared/lib/url";
 import { hashToken, newToken } from "@/shared/lib/token";
 import { slugParam } from "@/shared/lib/action-params";
-import { AppError, ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/shared/errors";
+import { AppError, ConflictError, ForbiddenError, NotFoundError, ValidationError, isForeignKeyViolation, isUniqueViolation } from "@/shared/errors";
 import { getServerConfig } from "@/shared/config/server";
 import { CO_MANAGER_LINK_PREFIX } from "@/shared/lib/co-manager-link";
 import { resolveEventAccess } from "@/features/auth/server/verify";
@@ -17,6 +17,8 @@ import {
     coManagerPlatformSchema,
     coManagerIdSchema,
     coManagerNameSchema,
+    participantIdSchema,
+    CO_MANAGER_NAME_MAX_LENGTH,
     canReissueCoManager,
     coManagerSelect,
     descendantIds,
@@ -82,11 +84,57 @@ function linkFor(slug: string, rawToken: string): string {
 const capMessage = `An event can have at most ${MAX_CO_MANAGERS} co-managers. Remove one to add another.`;
 
 /**
- * Adds a co-manager and returns their admin link, once. Any manager may call it, and the row
- * records who did. The cap is enforced after the insert as well as before it: an add that sees
- * the count over the limit removes its own row and fails. Two concurrent adds at the edge can
- * therefore both fail; the caller just retries.
+ * A player's name as a co-manager label: cut by code points to at most the label limit in UTF-16
+ * units (never splitting a surrogate pair), trimmed, "Player" when nothing is left.
  */
+function promotedName(name: string): string {
+    let out = "";
+    for (const ch of name) {
+        if (out.length + ch.length > CO_MANAGER_NAME_MAX_LENGTH) break;
+        out += ch;
+    }
+    return out.trim() || "Player";
+}
+
+type CoManagerExtras = { participantId?: number };
+
+/**
+ * The shared core of adding a co-manager: cap check, insert, cap re-check. Any manager may add,
+ * and the row records who did. The cap is enforced after the insert as well as before it: an add
+ * that sees the count over the limit removes its own row and fails. Two concurrent adds at the
+ * edge can therefore both fail; the caller just retries.
+ */
+async function createCoManager(
+    eventId: number,
+    access: Awaited<ReturnType<typeof requireAccess>>,
+    name: string,
+    extras: CoManagerExtras = {},
+) {
+    if ((await prisma.eventCoManager.count({ where: { eventId } })) >= MAX_CO_MANAGERS) {
+        throw new ConflictError(capMessage);
+    }
+
+    const rawToken = newToken();
+    const row = await prisma.eventCoManager.create({
+        data: {
+            id: newToken(),
+            eventId,
+            name,
+            tokenHash: hashToken(rawToken),
+            // Null = added by the original manager; otherwise the co-manager who did.
+            addedById: access.role === "co-manager" ? access.coManagerId : null,
+            ...extras,
+        },
+        select: coManagerSelect,
+    });
+    if ((await prisma.eventCoManager.count({ where: { eventId } })) > MAX_CO_MANAGERS) {
+        await prisma.eventCoManager.deleteMany({ where: { id: row.id } });
+        throw new ConflictError(capMessage);
+    }
+    return { row, rawToken };
+}
+
+/** Adds a co-manager and returns their admin link, once. Any manager may call it. */
 export async function addCoManager(slug: string, name: string): Promise<CoManagerLinkResult> {
     try {
         parseSlug(slug);
@@ -96,31 +144,60 @@ export async function addCoManager(slug: string, name: string): Promise<CoManage
 
         const event = await prisma.event.findUnique({ where: { slug }, select: { id: true } });
         if (!event) throw new NotFoundError("Event not found");
-        if ((await prisma.eventCoManager.count({ where: { eventId: event.id } })) >= MAX_CO_MANAGERS) {
-            throw new ConflictError(capMessage);
-        }
 
-        const rawToken = newToken();
-        const row = await prisma.eventCoManager.create({
-            data: {
-                id: newToken(),
-                eventId: event.id,
-                name: parsedName.data,
-                tokenHash: hashToken(rawToken),
-                // Null = added by the original manager; otherwise the co-manager who did.
-                addedById: access.role === "co-manager" ? access.coManagerId : null,
-            },
-            select: coManagerSelect,
-        });
-        if ((await prisma.eventCoManager.count({ where: { eventId: event.id } })) > MAX_CO_MANAGERS) {
-            await prisma.eventCoManager.deleteMany({ where: { id: row.id } });
-            throw new ConflictError(capMessage);
-        }
+        const { row, rawToken } = await createCoManager(event.id, access, parsedName.data);
 
         log.info("Co-manager added", { slug });
         return { success: true, coManager: toCoManagerDto(row), link: linkFor(slug, rawToken) };
     } catch (e) {
         return toActionError(e, "Could not add the co-manager. Please try again.");
+    }
+}
+
+/**
+ * Promotes one of the event's players to co-manager and returns their admin link, once. Same
+ * rules as `addCoManager` (any manager, cap, `addedById`), plus: the player must belong to this
+ * event and must not already be a co-manager. The co-manager is named after the player. This
+ * records the player only; the co-manager links their own Telegram/Discord from their own row.
+ */
+export async function promoteParticipantToCoManager(slug: string, participantId: number): Promise<CoManagerLinkResult> {
+    try {
+        parseSlug(slug);
+        const parsedId = participantIdSchema.safeParse(participantId);
+        if (!parsedId.success) throw new ValidationError();
+        const access = await requireAccess(slug);
+
+        const event = await prisma.event.findUnique({ where: { slug }, select: { id: true } });
+        if (!event) throw new NotFoundError("Event not found");
+
+        const participant = await prisma.participant.findFirst({
+            where: { id: parsedId.data, eventId: event.id },
+            select: { id: true, name: true },
+        });
+        if (!participant) throw new NotFoundError("Player not found");
+
+        const already = await prisma.eventCoManager.findFirst({
+            where: { eventId: event.id, participantId: participant.id },
+            select: { id: true },
+        });
+        if (already) throw new ConflictError("That player is already a co-manager.");
+
+        let created: Awaited<ReturnType<typeof createCoManager>>;
+        try {
+            created = await createCoManager(event.id, access, promotedName(participant.name), { participantId: participant.id });
+        } catch (e) {
+            // Two managers promoting the same player at once: the unique index lets one win.
+            if (isUniqueViolation(e)) throw new ConflictError("That player is already a co-manager.");
+            // The player was removed between the lookup and the insert.
+            if (isForeignKeyViolation(e)) throw new NotFoundError("Player not found");
+            throw e;
+        }
+        const { row, rawToken } = created;
+
+        log.info("Player promoted to co-manager", { slug });
+        return { success: true, coManager: toCoManagerDto(row), link: linkFor(slug, rawToken) };
+    } catch (e) {
+        return toActionError(e, "Could not make that player a co-manager. Please try again.");
     }
 }
 

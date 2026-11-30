@@ -3,6 +3,8 @@
 - Status: Accepted
 - Date: 2026-11-29
 
+Extended by [ADR 0007](0007-promote-player-to-co-manager.md).
+
 ## Context
 
 An event has one manager: whoever created it, and whoever they gave the manage link to. Running a group is often shared. One person books the table, another keeps the poll honest, a third handles the group chat. Until now the only way to share the manage page was to send the one admin link around, which has three problems.

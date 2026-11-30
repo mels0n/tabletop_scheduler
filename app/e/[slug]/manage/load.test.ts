@@ -54,7 +54,7 @@ describe('loadManagePage', () => {
         vi.mocked(resolveEventAccess).mockResolvedValue({ role: 'co-manager', coManagerId: 'cm1' });
         const createdAt = new Date('2026-01-01T00:00:00Z');
         mockPrisma.eventCoManager.findMany.mockResolvedValue([
-            { id: 'cm1', name: 'Sam', chatId: '555', discordId: null, createdAt, lastUsedAt: null, addedById: null },
+            { id: 'cm1', name: 'Sam', chatId: '555', discordId: null, createdAt, lastUsedAt: null, addedById: null, participantId: null, participant: null },
         ]);
         const data = await loadManagePage('evt');
         expect(data).toMatchObject({ isAdmin: true, viewerRole: 'co-manager', viewerCoManagerId: 'cm1' });
@@ -62,7 +62,7 @@ describe('loadManagePage', () => {
         expect(data.coManagers).toEqual([
             {
                 id: 'cm1', name: 'Sam', createdAt, lastUsedAt: null, hasTelegram: true, hasDiscord: false,
-                addedByName: null, addedByViewer: false, addedCount: 0, canReissue: true,
+                addedByName: null, addedByViewer: false, addedCount: 0, canReissue: true, participantId: null, participantName: null,
             },
         ]);
         expect(JSON.stringify(data.coManagers)).not.toContain('555');

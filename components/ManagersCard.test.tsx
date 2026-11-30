@@ -20,8 +20,8 @@ import {
 } from '@/features/event-management/server/co-managers';
 import { ManagersCard } from './ManagersCard';
 
-const sam = { id: 'cm1', name: 'Sam', createdAt: new Date('2026-11-01'), lastUsedAt: null, hasTelegram: true, hasDiscord: false, addedByName: null, addedByViewer: false, addedCount: 0, canReissue: true };
-const kim = { id: 'cm2', name: 'Kim', createdAt: new Date('2026-11-02'), lastUsedAt: null, hasTelegram: false, hasDiscord: true, addedByName: 'Sam', addedByViewer: false, addedCount: 0, canReissue: true };
+const sam = { id: 'cm1', name: 'Sam', createdAt: new Date('2026-11-01'), lastUsedAt: null, hasTelegram: true, hasDiscord: false, addedByName: null, addedByViewer: false, addedCount: 0, canReissue: true, participantId: null, participantName: null };
+const kim = { id: 'cm2', name: 'Kim', createdAt: new Date('2026-11-02'), lastUsedAt: null, hasTelegram: false, hasDiscord: true, addedByName: 'Sam', addedByViewer: false, addedCount: 0, canReissue: true, participantId: null, participantName: null };
 
 function renderCard(over: Partial<React.ComponentProps<typeof ManagersCard>> = {}) {
     return render(
@@ -64,6 +64,12 @@ describe('ManagersCard', () => {
         renderCard({ viewerRole: 'co-manager', viewerCoManagerId: 'cm2' });
         expect(screen.getAllByText('You')).toHaveLength(1);
         expect(screen.getByText('Kim').parentElement!.textContent).toContain('You');
+    });
+
+    it('labels a co-manager promoted from a player', () => {
+        renderCard({ coManagers: [{ ...sam, participantId: 7, participantName: 'Pat' }, kim] });
+        expect(screen.getAllByText(/Player: Pat/)).toHaveLength(1);
+        expect(screen.queryAllByText(/Player:/)).toHaveLength(1);
     });
 
     it('hides the add form at the cap and shows it below it', () => {

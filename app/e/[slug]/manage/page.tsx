@@ -359,7 +359,12 @@ export default async function ManageEventPage(props: PageProps) {
                         <div className="space-y-3">
                             <SidebarLabel>Players</SidebarLabel>
                             {event.participants.length > 0 ? (
-                                <ManageParticipants slug={event.slug} participants={manageParticipants} />
+                                <ManageParticipants
+                                    slug={event.slug}
+                                    participants={manageParticipants}
+                                    coManagerParticipantIds={coManagers.flatMap(cm => (cm.participantId === null ? [] : [cm.participantId]))}
+                                    coManagersAtCap={coManagers.length >= MAX_CO_MANAGERS}
+                                />
                             ) : (
                                 <p className="text-xs text-mist py-1">No players have voted yet.</p>
                             )}

@@ -63,6 +63,7 @@ export {
 } from "./server/actions";
 export {
     addCoManager,
+    promoteParticipantToCoManager,
     reissueCoManagerLink,
     removeCoManager,
     startCoManagerTelegramLink,

@@ -24,6 +24,7 @@ import { GET as magicLink } from '@/app/api/event/[slug]/auth/route';
 import { resolveEventAccess, requireEventOwner } from '@/features/auth';
 import {
     addCoManager,
+    promoteParticipantToCoManager,
     reissueCoManagerLink,
     removeCoManager,
     startCoManagerTelegramLink,
@@ -469,6 +470,80 @@ describe.skipIf(!generatedClientIsSqlite())('co-managers (SQLite integration)', 
             await expect(
                 db.prisma.eventCoManager.update({ where: { id: b.id }, data: { discordId: user.id } }),
             ).rejects.toMatchObject({ code: 'P2002' });
+        });
+    });
+
+    describe('promoting a player', () => {
+        const makePlayer = (data: Record<string, unknown> = {}) =>
+            db.prisma.event
+                .findUniqueOrThrow({ where: { slug: 'evt' } })
+                .then((e) => db.prisma.participant.create({ data: { eventId: e.id, name: 'Pat', ...data } }));
+
+        it('copies nothing from the player: no account is stored and their identity cookie grants no access', async () => {
+            const pat = await makePlayer({ chatId: '4242', telegramId: 'typedhandle', discordId: '777', discordUsername: 'PatLabel' });
+            const res = await promoteParticipantToCoManager('evt', pat.id);
+            if (!res.success) throw new Error(res.error);
+            expect(res.coManager).toMatchObject({ name: 'Pat', participantId: pat.id, participantName: 'Pat' });
+
+            const stored = await db.prisma.eventCoManager.findFirstOrThrow();
+            expect(stored).toMatchObject({
+                chatId: null, discordId: null, telegramHandle: null, discordUsername: null, participantId: pat.id,
+            });
+
+            // The player's verified Telegram account does not become a manager credential.
+            setRequestContext({ tabletop_user_chat_id: signIdentity('telegram', '4242') });
+            expect(await resolveEventAccess('evt')).toBe(false);
+            // The admin link still works, for the co-manager and for the owner.
+            setRequestContext({ tabletop_admin_evt: tokenOf(res.link) });
+            expect(await resolveEventAccess('evt')).toEqual({ role: 'co-manager', coManagerId: stored.id });
+            setRequestContext({ tabletop_admin_evt: ownerToken });
+            expect(await resolveEventAccess('evt')).toMatchObject({ role: 'owner' });
+        });
+
+        it('refuses a second promotion of the same player and a player from another event', async () => {
+            const pat = await makePlayer();
+            expect(await promoteParticipantToCoManager('evt', pat.id)).toMatchObject({ success: true });
+            expect(await promoteParticipantToCoManager('evt', pat.id)).toMatchObject({ code: 'conflict' });
+
+            const other = await db.prisma.event.findUniqueOrThrow({ where: { slug: 'other' } });
+            const stranger = await db.prisma.participant.create({ data: { eventId: other.id, name: 'Eve' } });
+            expect(await promoteParticipantToCoManager('evt', stranger.id)).toMatchObject({ code: 'not_found' });
+        });
+
+        it('removing the player keeps the co-manager; removing the co-manager keeps the player', async () => {
+            const pat = await makePlayer({ chatId: '4242' });
+            const res = await promoteParticipantToCoManager('evt', pat.id);
+            if (!res.success) throw new Error(res.error);
+
+            await db.prisma.participant.delete({ where: { id: pat.id } });
+            const kept = await db.prisma.eventCoManager.findFirstOrThrow();
+            expect(kept.participantId).toBeNull();
+            setRequestContext({ tabletop_admin_evt: tokenOf(res.link) });
+            expect(await resolveEventAccess('evt')).toEqual({ role: 'co-manager', coManagerId: kept.id });
+
+            const pat2 = await makePlayer({ name: 'Quinn' });
+            const res2 = await promoteParticipantToCoManager('evt', pat2.id);
+            if (!res2.success) throw new Error(res2.error);
+            setRequestContext({ tabletop_admin_evt: ownerToken });
+            await removeCoManager('evt', res2.coManager.id);
+            expect(await db.prisma.participant.findUnique({ where: { id: pat2.id } })).not.toBeNull();
+        });
+
+        it('records who promoted and enforces the cap', async () => {
+            const sam = await addCoManager('evt', 'Sam');
+            if (!sam.success) throw new Error(sam.error);
+            setRequestContext({ tabletop_admin_evt: tokenOf(sam.link) });
+            const pat = await makePlayer();
+            const res = await promoteParticipantToCoManager('evt', pat.id);
+            if (!res.success) throw new Error(res.error);
+            expect((await db.prisma.eventCoManager.findUniqueOrThrow({ where: { id: res.coManager.id } })).addedById).toBe(sam.coManager.id);
+
+            setRequestContext({ tabletop_admin_evt: ownerToken });
+            for (let i = 0; i < MAX_CO_MANAGERS - 3; i++) await addCoManager('evt', `Co ${i}`);
+            const last = await makePlayer({ name: 'Last' });
+            expect(await promoteParticipantToCoManager('evt', last.id)).toMatchObject({ success: true });
+            const over = await makePlayer({ name: 'Over' });
+            expect(await promoteParticipantToCoManager('evt', over.id)).toMatchObject({ code: 'conflict' });
         });
     });
 

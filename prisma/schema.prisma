@@ -128,6 +128,7 @@ model Participant {
   
   votes      Vote[]
   hostedEvents Event[] @relation("FinalizedHost")
+  coManagers EventCoManager[]
 
   @@index([eventId])
   @@index([chatId])
@@ -185,13 +186,17 @@ model EventCoManager {
   addedById       String?   // The co-manager who added this one; null = added by the original manager
   addedBy         EventCoManager?  @relation("CoManagerAddedBy", fields: [addedById], references: [id], onDelete: Cascade)
   added           EventCoManager[] @relation("CoManagerAddedBy")
+  participantId   Int?      // The player this co-manager was promoted from; null once that player is removed
+  participant     Participant? @relation(fields: [participantId], references: [id], onDelete: SetNull)
 
   @@unique([eventId, chatId])
   @@unique([eventId, discordId])
+  @@unique([eventId, participantId])
   @@index([eventId])
   @@index([chatId])
   @@index([discordId])
   @@index([addedById])
+  @@index([participantId])
 }
 
 // Temporary tokens for global "My Events" login

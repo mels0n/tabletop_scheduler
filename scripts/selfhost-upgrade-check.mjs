@@ -10,10 +10,12 @@
 // For each snapshot:
 //   1. create a fresh temporary SQLite file
 //   2. `prisma db push --force-reset` the snapshot schema into it
-//   3. seed one Event, TimeSlot, Participant and Vote with raw INSERTs that use
-//      only the columns that snapshot has (read from the snapshot's models)
+//   3. seed one Event, TimeSlot, Participant and Vote (plus two EventCoManager rows when
+//      the snapshot has that model) with raw INSERTs that use only the columns that
+//      snapshot has (read from the snapshot's models)
 //   4. `prisma db push` the current schema WITHOUT --accept-data-loss (must exit 0)
 //   5. read the rows back through the generated client for the current schema
+//      (including the co-managers, which must keep a null participantId)
 //
 // Never touches DATABASE_URL from the environment; every database is a temp file.
 // Requires `npx prisma generate` for prisma/schema.prisma (the SQLite client).
@@ -121,16 +123,31 @@ const SEED = {
     Vote: { id: 1, participantId: 1, timeSlotId: 1, preference: 'YES' },
 };
 
+// Models added by later releases: seeded only when the snapshot has them. Each entry is a list of
+// rows (the unique tokenHash must differ per row).
+const OPTIONAL_SEED = {
+    EventCoManager: [
+        { id: 'cm-seed-1', eventId: 1, name: 'Seed Co-manager One', tokenHash: 'cm-seed-hash-1' },
+        { id: 'cm-seed-2', eventId: 1, name: 'Seed Co-manager Two', tokenHash: 'cm-seed-hash-2' },
+    ],
+};
+
 /**
- * Build one INSERT per seeded model using only columns present in `models`:
+ * Build one INSERT per seeded row using only columns present in `models`:
  * every SEED value whose column exists, plus every required column the database
  * cannot fill on its own.
  */
 export function buildSeedSql(models) {
     const statements = [];
-    for (const [model, values] of Object.entries(SEED)) {
+    const rows = Object.entries(SEED).map(([model, values]) => {
+        if (!models.get(model)) throw new Error(`snapshot has no ${model} model`);
+        return [model, values];
+    });
+    for (const [model, list] of Object.entries(OPTIONAL_SEED)) {
+        if (models.has(model)) for (const values of list) rows.push([model, values]);
+    }
+    for (const [model, values] of rows) {
         const fields = models.get(model);
-        if (!fields) throw new Error(`snapshot has no ${model} model`);
         const columns = [];
         const row = [];
         for (const field of fields) {
@@ -184,6 +201,7 @@ async function checkSnapshot(file, PrismaClient) {
         step('db push current schema', upgrade.ok, upgrade.ok ? '' : upgrade.output);
 
         client = new PrismaClient({ datasources: { db: { url } } });
+        const hadCoManagers = models.has('EventCoManager');
         const [events, slots, participants, votes] = await Promise.all([
             client.event.count(),
             client.timeSlot.count(),
@@ -203,6 +221,15 @@ async function checkSnapshot(file, PrismaClient) {
             event.timeSlots[0]?.votes[0]?.preference === 'YES' &&
             event.participants[0]?.name === 'Seed Player';
         step('seeded values intact', intact, intact ? `slug=${SEED_SLUG}` : JSON.stringify(event));
+
+        if (hadCoManagers) {
+            const coManagers = await client.eventCoManager.findMany({ orderBy: { id: 'asc' } });
+            const expected = OPTIONAL_SEED.EventCoManager;
+            const kept =
+                coManagers.length === expected.length &&
+                coManagers.every((row, i) => row.id === expected[i].id && row.name === expected[i].name && row.participantId === null);
+            step('co-managers survived', kept, kept ? `EventCoManager=${coManagers.length}` : JSON.stringify(coManagers));
+        }
     } catch (error) {
         if (!steps.some((s) => !s.ok)) steps.push({ name: 'unexpected error', ok: false, detail: String(error) });
     } finally {
