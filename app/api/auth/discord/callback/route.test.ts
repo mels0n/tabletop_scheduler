@@ -4,9 +4,16 @@ import prisma from '@/shared/lib/prisma';
 import { cookies } from 'next/headers';
 import { verifyEventAdmin } from '@/features/auth/server/verify';
 import { verifyValue } from '@/shared/lib/session';
+import { linkCoManagerDiscord } from '@/features/event-management';
 
 vi.mock('@/shared/lib/prisma');
-vi.mock('@/features/auth/server/verify', () => ({ verifyEventAdmin: vi.fn() }));
+vi.mock('@/features/auth/server/verify', () => {
+    const verifyEventAdmin = vi.fn();
+    // Tests model owner == admin: the one mocked check backs both.
+    return { verifyEventAdmin, verifyEventOwner: verifyEventAdmin };
+});
+
+vi.mock('@/features/event-management', () => ({ linkCoManagerDiscord: vi.fn() }));
 
 const mockPrisma = prisma as unknown as {
     event: { findUnique: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
@@ -167,6 +174,53 @@ describe('GET /api/auth/discord/callback', () => {
             await GET(callback({ nonce: NONCE, flow: 'login', returnTo: '/e/abc/manage' }));
 
             expect(mockPrisma.event.update).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('co-manager link intent on the login flow', () => {
+        const linkState = { nonce: NONCE, flow: 'login', returnTo: '/e/abc/manage', intent: 'co-manager-link' };
+
+        it('asks to link the account to the co-manager row and never runs the owner claim', async () => {
+            mockAdmin.mockResolvedValue(true); // would let the owner claim run if the branch were wrong
+            stubDiscord();
+
+            await GET(callback(linkState));
+
+            expect(linkCoManagerDiscord).toHaveBeenCalledWith('abc', DISCORD_USER);
+            expect(mockPrisma.event.update).not.toHaveBeenCalled();
+            expect(mockPrisma.event.findUnique).not.toHaveBeenCalled();
+        });
+
+        it('does not link without the intent: a plain login to the manage page never touches co-managers', async () => {
+            stubDiscord();
+
+            await GET(callback({ nonce: NONCE, flow: 'login', returnTo: '/e/abc/manage' }));
+
+            expect(linkCoManagerDiscord).not.toHaveBeenCalled();
+        });
+
+        it('ignores the intent outside a manage page and on the connect flow', async () => {
+            stubDiscord();
+            await GET(callback({ ...linkState, returnTo: '/profile' }));
+            await GET(callback({ ...linkState, flow: 'connect' }));
+
+            expect(linkCoManagerDiscord).not.toHaveBeenCalled();
+        });
+
+        it('ignores an unknown intent', async () => {
+            stubDiscord();
+
+            await GET(callback({ ...linkState, intent: 'owner-claim' }));
+
+            expect(linkCoManagerDiscord).not.toHaveBeenCalled();
+        });
+
+        it('still returns to the manage page', async () => {
+            stubDiscord();
+
+            const res = await GET(callback(linkState));
+
+            expect(res.headers.get('location')).toBe('http://localhost:3000/e/abc/manage');
         });
     });
 

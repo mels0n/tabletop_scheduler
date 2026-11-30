@@ -8,7 +8,7 @@ import { normalizeHandle } from "@/shared/lib/handle";
 import { z } from "zod";
 import { AppError, ValidationError } from "@/shared/errors";
 import { handleParam, slugParam } from "@/shared/lib/action-params";
-import { requireEventAdmin } from "@/features/auth/server/verify";
+import { requireEventAdmin, requireEventOwner } from "@/features/auth/server/verify";
 import { sendDirectMessage, isDelivered, type DeliveryOutcome, type DeliveryResult } from "@/features/notifications";
 import {
     assertManagerLinkCooldown,
@@ -18,6 +18,7 @@ import {
     ALL_PLATFORMS,
     type LoginPlatform,
 } from "./recovery-tokens";
+import { recoverCoManagerLink } from "./co-manager-recovery";
 
 /**
  * Server actions for manager recovery. Every export here is a public endpoint, so none of
@@ -53,6 +54,7 @@ function parseSlug(slug: unknown): string {
 }
 
 const managerSelect = {
+    id: true,
     slug: true,
     title: true,
     managerTelegram: true,
@@ -62,6 +64,7 @@ const managerSelect = {
 } as const;
 
 type ManagerEvent = {
+    id: number;
     slug: string;
     title: string;
     managerTelegram: string | null;
@@ -150,17 +153,31 @@ export async function recoverManagerLink(slug: string, handle: string, platform?
         return toActionError(new ValidationError(), "Could not send the link. Please try again.");
     }
     const event = await prisma.event.findUnique({ where: { slug }, select: managerSelect });
-
-    if (!event || (!event.managerTelegram && !event.managerDiscordId)) {
-        return { error: "No manager linked to this event." };
-    }
+    const ownerLinked = !!event && !!(event.managerTelegram || event.managerDiscordId);
 
     const input = normalizeHandle(handle);
     const matches = (p: LoginPlatform) =>
+        !!event &&
         (!platform || platform === p) &&
         !!input &&
         normalizeHandle(p === "telegram" ? event.managerTelegram : event.managerDiscordUsername) === input;
     const matched = ALL_PLATFORMS.filter(matches);
+
+    // The owner always wins a match. Otherwise the handle may belong to a co-manager of this
+    // event, who gets the same non-rotating login link (ADR 0006).
+    if (event && matched.length === 0) {
+        try {
+            const sent = await recoverCoManagerLink(event, handle, platform);
+            if (sent?.status === "sent") return { success: true as const, message: sent.message };
+            if (sent) return { error: "Could not deliver the link. Check that the bot can message you, then try again." };
+        } catch (e) {
+            return toActionError(e, "Could not send the link. Please try again.");
+        }
+    }
+
+    if (!event || !ownerLinked) {
+        return { error: "No manager linked to this event." };
+    }
 
     if (matched.length === 0) {
         log.warn("Manager recovery failed: Handle mismatch", { slug });
@@ -185,8 +202,8 @@ export async function recoverManagerLink(slug: string, handle: string, platform?
 }
 
 /**
- * Admin only: one-click "send me a login link" from the manage page. No handle check is
- * needed: the caller already proved admin, and the link can only reach the manager
+ * Owner only: one-click "send me a login link" from the manage page. No handle check is
+ * needed: the caller already proved they are the owner, and the link can only reach the manager
  * identity stored on the event. Anyone without admin uses `recoverManagerLink`, which
  * makes them name the stored handle first. `platform` is the button's own platform; the
  * link goes only there.
@@ -195,7 +212,7 @@ export async function dmManagerLink(slug: string, platform: LoginPlatform): Prom
     try {
         parseSlug(slug);
         if (!platformParam.safeParse(platform).success) throw new ValidationError();
-        await requireEventAdmin(slug);
+        await requireEventOwner(slug);
     } catch (e) {
         return toActionError(e, "Could not send the link. Please try again.");
     }
@@ -205,7 +222,7 @@ export async function dmManagerLink(slug: string, platform: LoginPlatform): Prom
 }
 
 /**
- * Admin only: mints the short token for `t.me/<bot>?start=rec_<token>`, which registers the
+ * Owner only: mints the short token for `t.me/<bot>?start=rec_<token>`, which registers the
  * admin's Telegram account as the event's manager for future recovery DMs.
  */
 export async function startTelegramRecovery(slug: string): Promise<{ success: true; token: string; error?: undefined } | ActionFailure> {

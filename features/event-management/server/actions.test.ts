@@ -5,9 +5,11 @@ import { verifyEventAdmin } from '@/features/auth/server/verify';
 
 // Mock Dependencies
 vi.mock('@/shared/lib/prisma');
-vi.mock('@/features/auth/server/verify', () => ({
-    verifyEventAdmin: vi.fn(),
-}));
+vi.mock('@/features/auth/server/verify', () => {
+    const verifyEventAdmin = vi.fn();
+    // Tests model owner == admin: the one mocked check backs both.
+    return { verifyEventAdmin, verifyEventOwner: verifyEventAdmin };
+});
 vi.mock('@/features/telegram', () => ({
     sendTelegramMessage: vi.fn(),
     unpinChatMessage: vi.fn(),

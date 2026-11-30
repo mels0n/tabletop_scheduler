@@ -22,6 +22,10 @@ vi.mock('@/features/auth/server/verify', async () => {
         requireEventAdmin: async (slug: string) => {
             if (!(await verifyEventAdmin(slug))) throw new ForbiddenError();
         },
+        verifyEventOwner: verifyEventAdmin,
+        requireEventOwner: async (slug: string) => {
+            if (!(await verifyEventAdmin(slug))) throw new ForbiddenError();
+        },
     };
 });
 vi.mock('@/features/notifications', () => ({
@@ -430,5 +434,90 @@ describe('admin-only recovery setup actions', () => {
             success: true,
             command: `/connect abc ${connectCodeFor('abc', discordOnlyEvent.adminToken, null, 'n1')}`,
         });
+    });
+});
+
+describe('recoverManagerLink for a co-manager (ADR 0006)', () => {
+    const cmMock = (prisma as unknown as {
+        eventCoManager: { findMany: ReturnType<typeof vi.fn>; updateMany: ReturnType<typeof vi.fn> };
+    }).eventCoManager;
+    const sam = { id: 'cm1', chatId: '777', telegramHandle: 'sam_gm', discordId: null, discordUsername: null };
+
+    beforeEach(() => {
+        vi.resetAllMocks();
+        mockPrisma.loginToken.findFirst.mockResolvedValue(null);
+        mockPrisma.loginToken.create.mockResolvedValue({});
+        mockPrisma.loginToken.count.mockResolvedValue(1);
+        cmMock.findMany.mockResolvedValue([sam]);
+        cmMock.updateMany.mockResolvedValue({ count: 1 });
+        mockSend.mockResolvedValue({ telegram: sent, discord: skipped });
+    });
+
+    it('DMs the co-manager a login link and rotates nothing, neither their row nor the owner token', async () => {
+        mockPrisma.event.findUnique.mockResolvedValue({ ...bothEvent, managerTelegram: '@owner', managerChatId: '555' });
+
+        const res = await recoverManagerLink('abc', '@Sam_GM', 'telegram');
+
+        expect(res).toMatchObject({ success: true });
+        expect(mockSend.mock.calls[0][0]).toEqual({ telegramChatId: '777', discordUserId: null });
+        expect(mockSend.mock.calls[0][1].html).toContain('/auth/login?token=');
+        expect(mockSend.mock.calls[0][1].html).not.toContain('/api/event/abc/auth');
+        expect(mockPrisma.event.update).not.toHaveBeenCalled();
+        expect(mockPrisma.loginToken.create).toHaveBeenCalledTimes(1);
+        expect(cmMock.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('works on an event whose owner has not linked anything', async () => {
+        mockPrisma.event.findUnique.mockResolvedValue({
+            ...discordOnlyEvent, managerDiscordId: null, managerDiscordUsername: null,
+        });
+
+        expect(await recoverManagerLink('abc', 'sam_gm', 'telegram')).toMatchObject({ success: true });
+    });
+
+    it('lets the owner win when the typed handle is the owner handle, and uses the login-link path', async () => {
+        mockPrisma.event.findUnique.mockResolvedValue({ ...bothEvent, managerTelegram: 'sam_gm', managerChatId: '555' });
+        mockSend.mockResolvedValue({ telegram: sent, discord: skipped });
+
+        expect(await recoverManagerLink('abc', 'sam_gm', 'telegram')).toMatchObject({ success: true });
+        expect(mockSend.mock.calls[0][0]).toEqual({ telegramChatId: '555', discordUserId: null });
+        expect(cmMock.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('keeps the existing refusals when no co-manager matches either', async () => {
+        mockPrisma.event.findUnique.mockResolvedValue(discordOnlyEvent);
+        expect(await recoverManagerLink('abc', 'mallory', 'discord')).toEqual({ error: 'Handle does not match our records.' });
+
+        mockPrisma.event.findUnique.mockResolvedValue({
+            ...discordOnlyEvent, managerDiscordId: null, managerDiscordUsername: null,
+        });
+        expect(await recoverManagerLink('abc', 'mallory')).toEqual({ error: 'No manager linked to this event.' });
+        expect(mockSend).not.toHaveBeenCalled();
+    });
+
+    it('maps a co-manager cooldown to the rate limit error', async () => {
+        mockPrisma.event.findUnique.mockResolvedValue(discordOnlyEvent);
+        mockPrisma.loginToken.findFirst.mockResolvedValue({ token: 'recent' });
+
+        expect(await recoverManagerLink('abc', 'sam_gm', 'telegram')).toMatchObject({ code: expect.any(String), error: expect.stringMatching(/wait a minute/i) });
+        expect(mockSend).not.toHaveBeenCalled();
+    });
+
+    it('reports an undelivered DM like the owner path and keeps the old link', async () => {
+        mockPrisma.event.findUnique.mockResolvedValue(discordOnlyEvent);
+        mockSend.mockResolvedValue({ telegram: { status: 'failed', error: 'x' }, discord: skipped });
+
+        expect(await recoverManagerLink('abc', 'sam_gm', 'telegram')).toEqual({
+            error: 'Could not deliver the link. Check that the bot can message you, then try again.',
+        });
+        expect(cmMock.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('dmManagerLink stays owner only: a co-manager caller is refused', async () => {
+        mockAdmin.mockResolvedValue(false); // requireEventOwner mock: not the owner
+        mockPrisma.event.findUnique.mockResolvedValue(discordOnlyEvent);
+
+        expect(await dmManagerLink('abc', 'discord')).toMatchObject({ code: 'forbidden' });
+        expect(mockSend).not.toHaveBeenCalled();
     });
 });

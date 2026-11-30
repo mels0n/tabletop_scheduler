@@ -15,10 +15,23 @@ export const GUILD_GRANT_MAX_AGE = 60 * 60;
 
 export type OAuthFlow = "login" | "connect";
 
+/**
+ * What a login-flow sign-in is for beyond signing in. `co-manager-link` asks the callback to
+ * write the Discord account onto the signed-in co-manager's own row (ADR 0006). Same scope
+ * (`identify`) as every login, so no new Discord review is needed.
+ */
+export type OAuthIntent = "co-manager-link";
+
 export interface OAuthState {
     nonce: string;
     flow: OAuthFlow;
     returnTo: string;
+    intent?: OAuthIntent;
+}
+
+/** The intent in a raw query or state value: only the known one survives. */
+export function parseOAuthIntent(raw: unknown): OAuthIntent | undefined {
+    return raw === "co-manager-link" ? "co-manager-link" : undefined;
 }
 
 export function newOAuthNonce(): string {
@@ -56,12 +69,14 @@ export function parseOAuthState(raw: string | null, baseUrl: string): OAuthState
         return null;
     }
     if (typeof parsed !== "object" || parsed === null) return null;
-    const { nonce, flow, returnTo } = parsed as Record<string, unknown>;
+    const { nonce, flow, returnTo, intent } = parsed as Record<string, unknown>;
     if (typeof nonce !== "string" || nonce.length === 0) return null;
+    const parsedIntent = flow === "connect" ? undefined : parseOAuthIntent(intent);
     return {
         nonce,
         flow: flow === "connect" ? "connect" : "login",
         returnTo: safeReturnTo(returnTo, baseUrl),
+        ...(parsedIntent ? { intent: parsedIntent } : {}),
     };
 }
 

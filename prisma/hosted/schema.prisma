@@ -90,6 +90,7 @@ model Event {
   participants      Participant[]
   finalizedSessions FinalizedSession[]
   webhooks          WebhookEvent[]
+  coManagers        EventCoManager[]
 
   @@index([managerChatId])
   @@index([managerDiscordId])
@@ -157,6 +158,30 @@ model Vote {
   @@unique([participantId, timeSlotId])
   @@index([participantId])
   @@index([timeSlotId])
+}
+
+// Additional managers of one event, besides the original manager (the Event's own admin token
+// and manager* columns). Each has its own admin link: only the SHA-256 hash of its token is
+// stored, so a link can be reissued or revoked without touching anyone else's. See ADR 0006.
+model EventCoManager {
+  id              String    @id // 128-bit base62 (shared/lib/token.ts newToken); always written explicitly
+  eventId         Int
+  event           Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name            String    // Display label chosen by the person who added them
+  tokenHash       String    @unique // SHA-256 hash of the raw admin link token
+  chatId          String?   // Telegram chat id, once this co-manager has linked Telegram
+  telegramHandle  String?
+  discordId       String?   // Discord user id, once linked
+  discordUsername String?
+  createdAt       DateTime  @default(now())
+  lastUsedAt      DateTime? // Best-effort: stamped when the admin link is opened
+  linkToken        String?   @unique // SHA-256 hash of the short-lived token that links this co-manager's Telegram (single use)
+  linkTokenExpires DateTime?
+  recoverySentAt   DateTime? // Last time a recovery link was DMed to this co-manager (60 s cooldown)
+
+  @@index([eventId])
+  @@index([chatId])
+  @@index([discordId])
 }
 
 // Temporary tokens for global "My Events" login

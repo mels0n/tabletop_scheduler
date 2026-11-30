@@ -12,6 +12,11 @@ interface TelegramConnectProps {
     botUsername: string;
     initialTelegramLink?: string | null;
     hasChatId: boolean;
+    /**
+     * Who is looking. A co-manager sees the group connect flow but none of the owner's recovery
+     * controls or handle (ADR 0006). Defaults to the owner.
+     */
+    viewerRole?: "owner" | "co-manager";
 }
 
 export function TelegramConnect({
@@ -20,12 +25,14 @@ export function TelegramConnect({
     initialTelegramLink,
     hasChatId: initialHasChatId,
     initialHandle: propsInitialHandle,
-    hasManagerChatId: initialHasManagerId
+    hasManagerChatId: initialHasManagerId,
+    viewerRole = "owner",
 }: TelegramConnectProps & {
     initialHandle: string | null;
     hasManagerChatId: boolean;
 }) {
     const router = useRouter();
+    const isOwner = viewerRole !== "co-manager";
     const [telegramLink, setTelegramLink] = useState(initialTelegramLink || "");
     const [hasChatId, setHasChatId] = useState(initialHasChatId);
     const [expanded, setExpanded] = useState(false);
@@ -42,7 +49,7 @@ export function TelegramConnect({
 
     useEffect(() => {
         if (!isPolling) return;
-        if (hasChatId && hasManagerChatId) return;
+        if (hasChatId && (hasManagerChatId || !isOwner)) return;
 
         async function checkOnce(): Promise<void> {
             if (document.visibilityState === "hidden") return;
@@ -54,7 +61,7 @@ export function TelegramConnect({
                         router.refresh();
                     }
                 }
-                if (!hasManagerChatId) {
+                if (isOwner && !hasManagerChatId) {
                     const { checkManagerStatus } = await import("@/features/event-management/server/actions");
                     const status = await checkManagerStatus(slug);
                     if (status.hasManagerChatId) {
@@ -75,7 +82,7 @@ export function TelegramConnect({
             clearInterval(interval);
             document.removeEventListener("visibilitychange", onVisibility);
         };
-    }, [isPolling, hasChatId, hasManagerChatId, slug, router]);
+    }, [isPolling, hasChatId, hasManagerChatId, isOwner, slug, router]);
 
     const handleSaveLink = async () => {
         if (!telegramLink) return;
@@ -167,19 +174,22 @@ export function TelegramConnect({
                         <span className="text-xs text-yes">connected</span>
                     </div>
                     <div className="flex items-center gap-3">
-                        {initialHandle && (
+                        {isOwner && initialHandle && (
                             <span className="text-xs text-mist font-mono">{formatHandle(initialHandle)}</span>
                         )}
-                        <button
-                            onClick={() => setExpanded(e => !e)}
-                            className="text-xs text-mist hover:text-parchment-2 transition-colors"
-                        >
-                            {expanded ? 'hide' : 'manage →'}
-                        </button>
+                        {/* The panel holds only the owner's recovery controls. */}
+                        {isOwner && (
+                            <button
+                                onClick={() => setExpanded(e => !e)}
+                                className="text-xs text-mist hover:text-parchment-2 transition-colors"
+                            >
+                                {expanded ? 'hide' : 'manage →'}
+                            </button>
+                        )}
                     </div>
                 </div>
 
-                {expanded && (
+                {isOwner && expanded && (
                     <div className="mt-1 p-3 bg-surface rounded-control border border-line space-y-3">
                         <p className="text-xs font-semibold text-mist uppercase tracking-widest">Manager Recovery</p>
                         {!hasManagerChatId ? (
@@ -331,44 +341,46 @@ export function TelegramConnect({
                 )}
             </div>
 
-            <div className="p-4 bg-surface border border-line rounded-card space-y-4">
-                <h3 className="font-semibold text-parchment-2 text-sm flex items-center gap-2">
-                    <Lock className="size-4 text-gold-bright" aria-hidden="true" />
-                    Telegram Manager Recovery
-                </h3>
-                {!hasManagerChatId ? (
-                    <div className="space-y-3">
-                        <p className="text-xs text-mist">
-                            Register to receive magic login links via DM if you lose access to this browser.
-                        </p>
-                        <button
-                            onClick={handleRegister}
-                            disabled={registerLoading}
-                            className="hover:bg-surface-2 text-parchment-2 w-full py-2 rounded-control text-xs font-medium transition-colors flex items-center justify-center gap-2 border border-line-strong"
-                        >
-                            {registerLoading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />}
-                            Register for Magic Links
-                        </button>
-                        <p className="text-xs text-mist text-center">(Opens Telegram to verify you)</p>
-                    </div>
-                ) : (
-                    <div className="space-y-3">
-                        <div className="flex items-center gap-2 text-xs text-yes bg-yes-bg px-3 py-2 rounded-control border border-yes">
-                            <CheckIcon className="w-3 h-3 shrink-0" />
-                            <span className="font-medium">Identity Verified</span>
-                            {initialHandle && <span className="ml-auto font-mono">{formatHandle(initialHandle)}</span>}
+            {isOwner && (
+                <div className="p-4 bg-surface border border-line rounded-card space-y-4">
+                    <h3 className="font-semibold text-parchment-2 text-sm flex items-center gap-2">
+                        <Lock className="size-4 text-gold-bright" aria-hidden="true" />
+                        Telegram Manager Recovery
+                    </h3>
+                    {!hasManagerChatId ? (
+                        <div className="space-y-3">
+                            <p className="text-xs text-mist">
+                                Register to receive magic login links via DM if you lose access to this browser.
+                            </p>
+                            <button
+                                onClick={handleRegister}
+                                disabled={registerLoading}
+                                className="hover:bg-surface-2 text-parchment-2 w-full py-2 rounded-control text-xs font-medium transition-colors flex items-center justify-center gap-2 border border-line-strong"
+                            >
+                                {registerLoading ? <Loader2 className="w-3 h-3 animate-spin" /> : <Send className="w-3 h-3" />}
+                                Register for Magic Links
+                            </button>
+                            <p className="text-xs text-mist text-center">(Opens Telegram to verify you)</p>
                         </div>
-                        {dmMessage && <p className="text-yes text-xs font-medium text-center">{dmMessage}</p>}
-                        <button
-                            onClick={handleDM}
-                            disabled={dmLoading}
-                            className="hover:bg-surface-2 text-parchment-2 w-full py-2 rounded-control text-xs font-medium transition-colors flex items-center justify-center gap-2 border border-line-strong"
-                        >
-                            {dmLoading ? <Loader2 className="w-3 h-3 animate-spin" /> : "Send Magic Link (Telegram DM)"}
-                        </button>
-                    </div>
-                )}
-            </div>
+                    ) : (
+                        <div className="space-y-3">
+                            <div className="flex items-center gap-2 text-xs text-yes bg-yes-bg px-3 py-2 rounded-control border border-yes">
+                                <CheckIcon className="w-3 h-3 shrink-0" />
+                                <span className="font-medium">Identity Verified</span>
+                                {initialHandle && <span className="ml-auto font-mono">{formatHandle(initialHandle)}</span>}
+                            </div>
+                            {dmMessage && <p className="text-yes text-xs font-medium text-center">{dmMessage}</p>}
+                            <button
+                                onClick={handleDM}
+                                disabled={dmLoading}
+                                className="hover:bg-surface-2 text-parchment-2 w-full py-2 rounded-control text-xs font-medium transition-colors flex items-center justify-center gap-2 border border-line-strong"
+                            >
+                                {dmLoading ? <Loader2 className="w-3 h-3 animate-spin" /> : "Send Magic Link (Telegram DM)"}
+                            </button>
+                        </div>
+                    )}
+                </div>
+            )}
         </div>
     );
 }

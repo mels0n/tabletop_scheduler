@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { isAdminToken, setAdminCookie, upgradeLegacyAdminToken } from "@/features/auth";
+import { findCoManagerByToken, isAdminToken, setAdminCookie, upgradeLegacyAdminToken } from "@/features/auth";
 import prisma from "@/shared/lib/prisma";
 import Logger from "@/shared/lib/logger";
 
@@ -16,6 +16,8 @@ const log = Logger.get("AuthRoute");
  * 3. On Success: sets the event-specific admin cookie (`tabletop_admin_[slug]`) and
  *    redirects to `/manage`. It never sets a global identity cookie: the event's stored
  *    manager IDs say nothing about who holds this token.
+ *    A co-manager's own link token (an `EventCoManager` row of this event, matched by hash) is
+ *    accepted the same way, after the owner check, and stamps that row's `lastUsedAt`.
  * 4. On Failure: Redirects to the public event page with an error query param.
  *
  * Redirects are built from the request's own origin, so a self-host without
@@ -44,13 +46,25 @@ export async function GET(request: NextRequest, props: { params: Promise<{ slug:
         });
 
         // Security: only the raw token is accepted; the stored hash itself is never a valid token.
-        if (!event || !isAdminToken(token, event.adminToken)) {
+        if (!event) {
             log.warn("Invalid Magic Link attempt", { slug });
             return redirectTo(`${eventPath}?error=invalid_token`);
         }
 
-        // A legacy plaintext row is rewritten as its hash now that the token has proven itself.
-        await upgradeLegacyAdminToken(slug, token, event.adminToken);
+        if (isAdminToken(token, event.adminToken)) {
+            // A legacy plaintext row is rewritten as its hash now that the token has proven itself.
+            await upgradeLegacyAdminToken(slug, token, event.adminToken);
+        } else {
+            const coManager = await findCoManagerByToken(event.id, token);
+            if (!coManager) {
+                log.warn("Invalid Magic Link attempt", { slug });
+                return redirectTo(`${eventPath}?error=invalid_token`);
+            }
+            // Best effort: a failed stamp never blocks the login.
+            await prisma.eventCoManager
+                .update({ where: { id: coManager.id }, data: { lastUsedAt: new Date() } })
+                .catch((e: unknown) => log.warn("Could not stamp co-manager lastUsedAt", { slug, error: (e as Error).message }));
+        }
 
         // 1. Set the event-specific admin cookie for /manage access.
         await setAdminCookie(slug, token);

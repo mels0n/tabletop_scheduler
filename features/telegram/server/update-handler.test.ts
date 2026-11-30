@@ -20,6 +20,11 @@ const mockPrisma = prisma as unknown as {
     };
     participant: { updateMany: ReturnType<typeof vi.fn>; count: ReturnType<typeof vi.fn> };
     loginToken: { create: ReturnType<typeof vi.fn> };
+    eventCoManager: {
+        findUnique: ReturnType<typeof vi.fn>;
+        findFirst: ReturnType<typeof vi.fn>;
+        updateMany: ReturnType<typeof vi.fn>;
+    };
 };
 const sent = sendTelegramMessage as unknown as ReturnType<typeof vi.fn>;
 const pinned = pinChatMessage as unknown as ReturnType<typeof vi.fn>;
@@ -406,5 +411,125 @@ describe('handleTelegramUpdate: /start rec_<token> manager recovery', () => {
         const linkIdx = all.findIndex((d) => 'managerChatId' in d);
         expect(clearIdx).toBeGreaterThanOrEqual(0);
         expect(clearIdx).toBeLessThan(linkIdx);
+    });
+});
+
+describe('handleTelegramUpdate: /start cml_<token> co-manager Telegram link', () => {
+    const RAW = 'CoManagerLinkToken0123456789ab';
+    const row = (over: Record<string, unknown> = {}) => ({
+        id: 'cm1',
+        eventId: 7,
+        linkTokenExpires: new Date(Date.now() + 60_000),
+        event: { title: 'Game Night' },
+        ...over,
+    });
+    const linkUpdate = (token = RAW, chatType = 'private', username: string | null = 'Sam_GM') =>
+        update(`/start cml_${token}`, chatType, 4242, username as string);
+
+    beforeEach(() => {
+        mockPrisma.eventCoManager.findUnique.mockResolvedValue(row());
+        mockPrisma.eventCoManager.findFirst.mockResolvedValue(null);
+        mockPrisma.eventCoManager.updateMany.mockResolvedValue({ count: 1 });
+    });
+
+    it('links the sender to that co-manager row, clears the token and confirms', async () => {
+        await handleTelegramUpdate(linkUpdate());
+
+        expect(mockPrisma.eventCoManager.findUnique).toHaveBeenCalledWith(
+            expect.objectContaining({ where: { linkToken: hashToken(RAW) } }),
+        );
+        const call = mockPrisma.eventCoManager.updateMany.mock.calls[0][0];
+        expect(call.where).toMatchObject({ id: 'cm1', linkToken: hashToken(RAW) });
+        expect(call.data).toEqual({ chatId: '4242', telegramHandle: 'sam_gm', linkToken: null, linkTokenExpires: null });
+        expect(sent.mock.calls[0][1]).toContain('Telegram Linked');
+        expect(sent.mock.calls[0][1]).toContain('Game Night');
+    });
+
+    it('never writes the event, so the owner fields stay untouched', async () => {
+        await handleTelegramUpdate(linkUpdate());
+
+        expect(mockPrisma.event.update).not.toHaveBeenCalled();
+        expect(mockPrisma.event.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('links the chat without a handle when the sender has no username, and says how to fix it', async () => {
+        await handleTelegramUpdate(linkUpdate(RAW, 'private', null));
+
+        expect(mockPrisma.eventCoManager.updateMany.mock.calls[0][0].data.telegramHandle).toBeNull();
+        expect(sent.mock.calls[0][1]).toContain('Set a Telegram username');
+    });
+
+    it('refuses an unknown token', async () => {
+        mockPrisma.eventCoManager.findUnique.mockResolvedValue(null);
+
+        await handleTelegramUpdate(linkUpdate('nope'));
+
+        expect(mockPrisma.eventCoManager.updateMany).not.toHaveBeenCalled();
+        expect(sent.mock.calls[0][1]).toContain('Invalid Link');
+    });
+
+    it('refuses an expired token and links nothing', async () => {
+        mockPrisma.eventCoManager.findUnique.mockResolvedValue(row({ linkTokenExpires: new Date(Date.now() - 1000) }));
+
+        await handleTelegramUpdate(linkUpdate());
+
+        expect(mockPrisma.eventCoManager.updateMany).not.toHaveBeenCalled();
+        expect(sent.mock.calls[0][1]).toContain('Expired Link');
+    });
+
+    it('refuses a reused token: the first redemption cleared it, so the lookup finds nothing', async () => {
+        mockPrisma.eventCoManager.findUnique.mockResolvedValueOnce(row()).mockResolvedValueOnce(null);
+
+        await handleTelegramUpdate(linkUpdate());
+        await handleTelegramUpdate(linkUpdate());
+
+        expect(mockPrisma.eventCoManager.updateMany).toHaveBeenCalledTimes(1);
+        expect(sent.mock.calls[1][1]).toContain('Invalid Link');
+    });
+
+    it('refuses when a concurrent redemption wins the conditional write', async () => {
+        mockPrisma.eventCoManager.updateMany.mockResolvedValue({ count: 0 });
+
+        await handleTelegramUpdate(linkUpdate());
+
+        expect(sent).toHaveBeenCalledTimes(1);
+        expect(sent.mock.calls[0][1]).toContain('Invalid Link');
+    });
+
+    it('scopes the write and the duplicate check to the event the token was minted for', async () => {
+        mockPrisma.eventCoManager.findUnique.mockResolvedValue(row({ id: 'cmOther', eventId: 99 }));
+
+        await handleTelegramUpdate(linkUpdate());
+
+        expect(mockPrisma.eventCoManager.findFirst).toHaveBeenCalledWith(
+            expect.objectContaining({ where: { eventId: 99, chatId: '4242', NOT: { id: 'cmOther' } } }),
+        );
+        expect(mockPrisma.eventCoManager.updateMany.mock.calls[0][0].where.id).toBe('cmOther');
+    });
+
+    it('refuses an account already linked to another co-manager of the same event', async () => {
+        mockPrisma.eventCoManager.findFirst.mockResolvedValue({ id: 'cm2' });
+
+        await handleTelegramUpdate(linkUpdate());
+
+        expect(mockPrisma.eventCoManager.updateMany).not.toHaveBeenCalled();
+        expect(sent.mock.calls[0][1]).toContain('already linked');
+    });
+
+    it('only links in a private chat and leaves the token unused in a group', async () => {
+        await handleTelegramUpdate(linkUpdate(RAW, 'group'));
+
+        expect(mockPrisma.eventCoManager.findUnique).not.toHaveBeenCalled();
+        expect(mockPrisma.eventCoManager.updateMany).not.toHaveBeenCalled();
+        expect(sent.mock.calls[0][1]).toContain('direct message');
+    });
+
+    it('uses no em dashes in its replies', async () => {
+        const dash = String.fromCharCode(0x2014);
+        await handleTelegramUpdate(linkUpdate());
+        mockPrisma.eventCoManager.findUnique.mockResolvedValue(null);
+        await handleTelegramUpdate(linkUpdate('x'));
+        await handleTelegramUpdate(linkUpdate(RAW, 'group'));
+        for (const call of sent.mock.calls) expect(call[1]).not.toContain(dash);
     });
 });

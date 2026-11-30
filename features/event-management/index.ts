@@ -22,6 +22,16 @@ export {
     MAX_EVENT_SLOTS,
 } from "./model/schemas";
 export type { CreateEventInput, VoteInput, SlotInput, ReminderSettingsInput } from "./model/schemas";
+export {
+    MAX_CO_MANAGERS,
+    CO_MANAGER_NAME_MAX_LENGTH,
+    CO_MANAGER_LINK_PREFIX,
+    coManagerPlatformSchema,
+    coManagerNameSchema,
+    coManagerSelect,
+    toCoManagerDto,
+} from "./model/co-managers";
+export type { CoManagerDto, CoManagerPlatform } from "./model/co-managers";
 export { PARTICIPANT_NOT_OWNED, voteErrorMessage } from "./model/vote-errors";
 export { canTakeOpenSeat } from "./model/seating";
 export {
@@ -50,6 +60,20 @@ export {
     updateReminderSettings,
     updateSessionReminderSettings,
 } from "./server/actions";
+export {
+    addCoManager,
+    reissueCoManagerLink,
+    removeCoManager,
+    startCoManagerTelegramLink,
+    unlinkCoManagerPlatform,
+} from "./server/co-managers";
+export type {
+    CoManagerLinkResult,
+    CoManagerLinkTokenResult,
+    RemoveCoManagerResult,
+    UnlinkCoManagerResult,
+} from "./server/co-managers";
+export { linkCoManagerDiscord } from "./server/co-manager-links";
 export {
     recoverManagerLink,
     dmManagerLink,

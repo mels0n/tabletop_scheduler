@@ -238,4 +238,55 @@ describe('recoverDiscordManagerLink', () => {
         expect(mockRecoverManagerLink).not.toHaveBeenCalled();
         expect(mockPrisma.event.update).not.toHaveBeenCalled();
     });
+
+    describe('co-manager fallback (ADR 0006)', () => {
+        const coManagerCount = (prisma as unknown as { eventCoManager: { count: ReturnType<typeof vi.fn> } }).eventCoManager.count;
+
+        it('hands a non-owner username to the shared recovery when a co-manager has Discord linked', async () => {
+            coManagerCount.mockResolvedValue(1);
+
+            const result = await recoverDiscordManagerLink('abc', 'KimDiscord');
+
+            expect(result).toEqual({ success: true });
+            expect(coManagerCount).toHaveBeenCalledWith({ where: { eventId: 7, discordId: { not: null } } });
+            expect(mockRecoverManagerLink).toHaveBeenCalledWith('abc', 'KimDiscord', 'discord');
+        });
+
+        it('works on an event whose owner has no Discord linked', async () => {
+            mockPrisma.event.findUnique.mockResolvedValue(linked({ managerDiscordId: null, managerDiscordUsername: null }));
+            coManagerCount.mockResolvedValue(1);
+
+            expect(await recoverDiscordManagerLink('abc', 'KimDiscord')).toEqual({ success: true });
+        });
+
+        it('keeps the owner path first: the owner username never reaches the co-manager lookup', async () => {
+            coManagerCount.mockResolvedValue(1);
+
+            await recoverDiscordManagerLink('abc', 'GmSteve');
+
+            expect(coManagerCount).not.toHaveBeenCalled();
+            expect(mockRecoverManagerLink).toHaveBeenCalledTimes(1);
+        });
+
+        it('keeps the Discord specific refusals when no co-manager matches the username', async () => {
+            coManagerCount.mockResolvedValue(1);
+            mockRecoverManagerLink.mockResolvedValue({ error: 'Handle does not match our records.' });
+            expect(await recoverDiscordManagerLink('abc', 'mallory')).toEqual({
+                error: 'Discord username does not match our records.',
+            });
+
+            mockPrisma.event.findUnique.mockResolvedValue(linked({ managerDiscordId: null }));
+            mockRecoverManagerLink.mockResolvedValue({ error: 'No manager linked to this event.' });
+            expect(await recoverDiscordManagerLink('abc', 'mallory')).toEqual({
+                error: 'No Discord account linked to this event.',
+            });
+        });
+
+        it('passes a co-manager cooldown refusal through', async () => {
+            coManagerCount.mockResolvedValue(1);
+            mockRecoverManagerLink.mockResolvedValue({ error: 'A link was just sent. Please wait a minute before requesting another.', code: 'rate_limited' });
+
+            expect(await recoverDiscordManagerLink('abc', 'KimDiscord')).toMatchObject({ code: 'rate_limited' });
+        });
+    });
 });

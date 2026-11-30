@@ -8,6 +8,7 @@ import {
     manageSlugFrom,
     guildCookieName,
     isDiscordSnowflake,
+    parseOAuthIntent,
 } from './oauth-state';
 
 const BASE = 'https://tabletop.example';
@@ -17,6 +18,23 @@ describe('Discord OAuth state', () => {
         const nonce = newOAuthNonce();
         const raw = encodeOAuthState({ nonce, flow: 'connect', returnTo: '/e/abc/manage' });
         expect(parseOAuthState(raw, BASE)).toEqual({ nonce, flow: 'connect', returnTo: '/e/abc/manage' });
+    });
+
+    it('round trips the co-manager link intent on the login flow only', () => {
+        const nonce = newOAuthNonce();
+        const login = encodeOAuthState({ nonce, flow: 'login', returnTo: '/e/abc/manage', intent: 'co-manager-link' });
+        expect(parseOAuthState(login, BASE)).toEqual({ nonce, flow: 'login', returnTo: '/e/abc/manage', intent: 'co-manager-link' });
+
+        const connect = JSON.stringify({ nonce, flow: 'connect', returnTo: '/e/abc/manage', intent: 'co-manager-link' });
+        expect(parseOAuthState(connect, BASE)).not.toHaveProperty('intent');
+    });
+
+    it('drops any intent it does not know', () => {
+        const raw = JSON.stringify({ nonce: 'n', flow: 'login', returnTo: '/', intent: 'owner-claim' });
+        expect(parseOAuthState(raw, BASE)).toEqual({ nonce: 'n', flow: 'login', returnTo: '/' });
+        expect(parseOAuthIntent('co-manager-link')).toBe('co-manager-link');
+        expect(parseOAuthIntent(undefined)).toBeUndefined();
+        expect(parseOAuthIntent({})).toBeUndefined();
     });
 
     it('makes a 16-byte base64url nonce', () => {

@@ -8,7 +8,8 @@ import Logger from "@/shared/lib/logger";
 
 const log = Logger.get("Auth:Discord");
 
-import { verifyEventAdmin } from "@/features/auth";
+import { verifyEventAdmin, verifyEventOwner } from "@/features/auth";
+import { linkCoManagerDiscord } from "@/features/event-management";
 import { COOKIE_MAX_AGE, COOKIE_BASE_OPTIONS } from "@/shared/lib/auth-cookie";
 import { identityCookieOptions, IDENTITY_COOKIES, signIdentity, signValue } from "@/shared/lib/session";
 import prisma from "@/shared/lib/prisma";
@@ -54,8 +55,9 @@ async function linkManagerIfAdmin(returnTo: string, user: { id: string; username
     }
     if (event.managerDiscordId) return;
 
-    if (!(await verifyEventAdmin(slug))) {
-        log.warn("Refused Discord manager claim: caller is not the event admin", { slug });
+    // Owner only: a co-manager's admin link must not be able to claim the owner's Discord slot.
+    if (!(await verifyEventOwner(slug))) {
+        log.warn("Refused Discord manager claim: caller is not the event owner", { slug });
         return;
     }
 
@@ -105,7 +107,7 @@ export async function GET(req: Request) {
     }
     cookieStore.delete({ name: OAUTH_NONCE_COOKIE, path: OAUTH_NONCE_COOKIE_PATH });
 
-    const { returnTo, flow } = state;
+    const { returnTo, flow, intent } = state;
     const clientId = getServerConfig().discord.appId ?? undefined;
     const clientSecret = getServerConfig().discord.clientSecret ?? undefined;
     const redirectUri = `${baseUrl}/api/auth/discord/callback`;
@@ -169,7 +171,14 @@ export async function GET(req: Request) {
 
         // Returning to a manage page: link this Discord account as the manager if the
         // caller is already the event admin (so Discord can recover access later).
-        await linkManagerIfAdmin(returnTo, user);
+        // The "Link Discord" button on a co-manager's row asks for their own row instead (ADR 0006);
+        // that path never touches the owner's fields, and the owner path never runs for it.
+        if (intent === "co-manager-link") {
+            const slug = manageSlugFrom(returnTo);
+            if (slug && isDiscordSnowflake(user.id)) await linkCoManagerDiscord(slug, user);
+        } else {
+            await linkManagerIfAdmin(returnTo, user);
+        }
 
         return redirectTo(returnTo, baseUrl);
     }

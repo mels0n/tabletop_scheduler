@@ -72,3 +72,53 @@ describe('GET /api/event/[slug]/auth', () => {
         expect(mockPrisma.event.update).not.toHaveBeenCalled();
     });
 });
+
+describe('GET /api/event/[slug]/auth with a co-manager token', () => {
+    const store = { set: vi.fn(), get: vi.fn() };
+    const CO_RAW = 'co-manager-raw-token';
+    const cm = (prisma as unknown as { eventCoManager: { findFirst: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> } }).eventCoManager;
+
+    beforeEach(() => {
+        vi.resetAllMocks();
+        (cookies as any).mockResolvedValue(store);
+        mockPrisma.event.findUnique.mockResolvedValue({ id: 42, slug: 'abc', adminToken: hashToken(RAW) });
+        cm.findFirst.mockImplementation(async ({ where }: { where: { eventId: number; tokenHash: string } }) =>
+            where.eventId === 42 && where.tokenHash === hashToken(CO_RAW) ? { id: 'cm1' } : null);
+        cm.update.mockResolvedValue({});
+    });
+
+    it('accepts the token, sets the admin cookie, stamps lastUsedAt and redirects to manage', async () => {
+        const res = await call(`?token=${CO_RAW}`);
+        expect(res.headers.get('location')).toBe('http://selfhost.lan:3000/e/abc/manage');
+        expect(store.set.mock.calls.map((c) => c[0])).toEqual(['tabletop_admin_abc']);
+        expect(store.set.mock.calls[0][1]).toBe(CO_RAW);
+        expect(cm.update).toHaveBeenCalledWith({ where: { id: 'cm1' }, data: { lastUsedAt: expect.any(Date) } });
+    });
+
+    it('still logs in when the lastUsedAt stamp fails', async () => {
+        cm.update.mockRejectedValue(new Error('db down'));
+        const res = await call(`?token=${CO_RAW}`);
+        expect(res.headers.get('location')).toBe('http://selfhost.lan:3000/e/abc/manage');
+        expect(store.set).toHaveBeenCalled();
+    });
+
+    it('checks the owner token first and does not touch co-managers for it', async () => {
+        const res = await call(`?token=${RAW}`);
+        expect(res.headers.get('location')).toBe('http://selfhost.lan:3000/e/abc/manage');
+        expect(cm.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('rejects an unknown or revoked co-manager token', async () => {
+        const res = await call('?token=revoked-token');
+        expect(res.headers.get('location')).toBe('http://selfhost.lan:3000/e/abc?error=invalid_token');
+        expect(store.set).not.toHaveBeenCalled();
+        expect(cm.update).not.toHaveBeenCalled();
+    });
+
+    it("rejects another event's co-manager token (lookup is scoped to this event)", async () => {
+        mockPrisma.event.findUnique.mockResolvedValue({ id: 7, slug: 'abc', adminToken: hashToken(RAW) });
+        const res = await call(`?token=${CO_RAW}`);
+        expect(res.headers.get('location')).toBe('http://selfhost.lan:3000/e/abc?error=invalid_token');
+        expect(store.set).not.toHaveBeenCalled();
+    });
+});

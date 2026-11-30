@@ -28,6 +28,8 @@ const log = Logger.get("Telegram:Updates");
  * - `/connect <slug> <code>` binds the chat to an event. The code is shown only on the
  *   manage page; a bare slug, `/start <slug>`, or a pasted event link gets instructions.
  * - `/start rec_<token>` completes a manager recovery minted from the manage page.
+ * - `/start cml_<token>` links the sender's Telegram to ONE co-manager row (ADR 0006). The token
+ *   is single use and short lived, and the write is scoped to that row: no event field changes.
  * - `/start login` (or `recover_handle`, or a bare `/start` in a private chat, since
  *   clients sometimes drop the deep-link payload) DMs a 15-minute magic login link.
  *   Only in a private chat: in a group it replies with an instruction to DM the bot.
@@ -70,6 +72,9 @@ const EVENT_LINK = /\/e\/[a-zA-Z0-9]+/;
 const LOGIN_DM_ONLY =
     "🔐 Login links are only sent in a private chat. Open a direct message with me and send <code>/start login</code> there.";
 const SLUG = /^[a-zA-Z0-9]+$/;
+
+/** Deep-link prefix of a co-manager's Telegram link token (`EventCoManager.linkToken`). */
+const CO_MANAGER_LINK_PREFIX = "cml_";
 
 export async function handleTelegramUpdate(update: TelegramUpdate): Promise<void> {
     if (typeof update.update_id === "number" && alreadyProcessed(update.update_id)) {
@@ -114,6 +119,8 @@ async function handleStart(
 
     if (payload.startsWith("rec_")) {
         await handleShortLinkRecovery(chatId, user, payload.slice("rec_".length), token);
+    } else if (payload.startsWith(CO_MANAGER_LINK_PREFIX)) {
+        await handleCoManagerLink(chatId, chatType, user, payload.slice(CO_MANAGER_LINK_PREFIX.length), token);
     } else if (payload === "login" || payload === "recover_handle") {
         // A login link is a credential: never post one where other members can read it.
         if (chatType === "private") {
@@ -269,6 +276,71 @@ async function handleShortLinkRecovery(
     await sendTelegramMessage(
         chatId,
         `✅ <b>Recovery Setup Complete!</b>\n\nI've verified you as the manager of <b>${escapeHtml(event.title)}</b>.${claimMessage}\n\nThe event page on your device should update in a few seconds.`,
+        token
+    );
+}
+
+/**
+ * `/start cml_<token>`: links the sender's Telegram account to the co-manager row the token was
+ * minted for. Private chat only (the linked id receives DMs). The token is redeemed with one
+ * conditional write, so a replay or a race links nothing; only that row's `chatId` and
+ * `telegramHandle` change.
+ */
+async function handleCoManagerLink(
+    chatId: number,
+    chatType: string | undefined,
+    user: TelegramUser | undefined,
+    linkToken: string,
+    token: string
+): Promise<void> {
+    if (chatType !== "private") {
+        await sendTelegramMessage(chatId, "🔐 Open a direct message with me and use the link there to connect your Telegram.", token);
+        return;
+    }
+
+    const linkTokenHash = hashToken(linkToken);
+    const row = await prisma.eventCoManager.findUnique({
+        where: { linkToken: linkTokenHash },
+        select: { id: true, eventId: true, linkTokenExpires: true, event: { select: { title: true } } },
+    });
+    if (!row) {
+        await sendTelegramMessage(chatId, "⚠️ <b>Invalid Link</b>\n\nThis link is invalid or has already been used.", token);
+        return;
+    }
+    if (!row.linkTokenExpires || new Date() > row.linkTokenExpires) {
+        await sendTelegramMessage(chatId, "⚠️ <b>Expired Link</b>\n\nThis link has expired. Click Link Telegram on the Manage page again to get a new one.", token);
+        return;
+    }
+    if (!user) {
+        await sendTelegramMessage(chatId, "⚠️ Could not verify identity. Please try again from your own Telegram account.", token);
+        return;
+    }
+
+    const telegramId = user.id.toString();
+    const taken = await prisma.eventCoManager.findFirst({
+        where: { eventId: row.eventId, chatId: telegramId, NOT: { id: row.id } },
+        select: { id: true },
+    });
+    if (taken) {
+        await sendTelegramMessage(chatId, "⚠️ This Telegram account is already linked to another co-manager of this event.", token);
+        return;
+    }
+
+    const handle = normalizeHandle(user.username);
+    const { count } = await prisma.eventCoManager.updateMany({
+        where: { id: row.id, linkToken: linkTokenHash, linkTokenExpires: { gt: new Date() } },
+        data: { chatId: telegramId, telegramHandle: handle, linkToken: null, linkTokenExpires: null },
+    });
+    if (count !== 1) {
+        await sendTelegramMessage(chatId, "⚠️ <b>Invalid Link</b>\n\nThis link is invalid or has already been used.", token);
+        return;
+    }
+    log.info("Co-manager linked Telegram", { chatId: user.id });
+
+    await sendTelegramMessage(
+        chatId,
+        `✅ <b>Telegram Linked!</b>\n\nYou will now get manager updates for <b>${escapeHtml(row.event.title)}</b> here.` +
+            (handle ? "" : "\n\nSet a Telegram username to be able to recover your link by handle later."),
         token
     );
 }

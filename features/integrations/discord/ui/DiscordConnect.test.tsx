@@ -92,3 +92,42 @@ describe('DiscordConnect: bot avatar', () => {
         expect(container.querySelector('.bg-discord svg')).not.toBeNull();
     });
 });
+
+describe('DiscordConnect: co-manager view (ADR 0006)', () => {
+    const noOwnerControls = () => {
+        expect(screen.queryByText(/Manager Recovery/)).toBeNull();
+        expect(screen.queryByRole('link', { name: /Recover with Discord/ })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Send Magic Link (Discord DM)' })).toBeNull();
+        expect(screen.queryByText(/Identity verified/i)).toBeNull();
+    };
+
+    it('keeps the channel connect flow but hides every owner recovery control in setup', () => {
+        render(<DiscordConnect slug="evt" hasChannel={false} hasManagerDiscordId oauthEnabled viewerRole="co-manager" />);
+        expect(screen.getByRole('link', { name: 'Connect Discord Server' })).toBeTruthy();
+        noOwnerControls();
+    });
+
+    it('keeps reconnect on a bound channel but shows no owner recovery in the manage panel', () => {
+        render(<DiscordConnect slug="evt" hasChannel guildId="1" channelId="2" hasManagerDiscordId oauthEnabled viewerRole="co-manager" />);
+        fireEvent.click(screen.getByRole('button', { name: /manage/ }));
+        expect(screen.getByRole('button', { name: 'reconnect channel' })).toBeTruthy();
+        noOwnerControls();
+    });
+
+    it('offers no empty manage panel without OAuth, even when the owner linked Discord', () => {
+        render(<DiscordConnect slug="evt" hasChannel guildId="1" channelId="2" hasManagerDiscordId oauthEnabled={false} viewerRole="co-manager" />);
+        expect(screen.getByText('connected')).toBeTruthy();
+        expect(screen.queryByRole('button', { name: /manage/ })).toBeNull();
+    });
+
+    it('renders nothing for a co-manager without OAuth or a bound channel, however the owner is linked', () => {
+        const { container } = render(<DiscordConnect slug="evt" hasChannel={false} hasManagerDiscordId oauthEnabled={false} viewerRole="co-manager" />);
+        expect(container.innerHTML).toBe('');
+    });
+
+    it('still shows the owner every control by default', () => {
+        render(<DiscordConnect slug="evt" hasChannel={false} hasManagerDiscordId={false} oauthEnabled />);
+        expect(screen.getByText('Discord Manager Recovery')).toBeTruthy();
+        expect(screen.getByRole('link', { name: /Recover with Discord/ })).toBeTruthy();
+    });
+});

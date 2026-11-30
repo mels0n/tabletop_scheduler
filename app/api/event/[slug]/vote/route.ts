@@ -334,6 +334,8 @@ export async function POST(req: Request, props: { params: Promise<{ slug: string
                     discordChannelId: true,
                     managerChatId: true,
                     managerDiscordId: true,
+                    // Co-managers get the same manager DMs (ADR 0006).
+                    coManagers: { select: { chatId: true, discordId: true } },
                     quorumReachedAt: true,
                     quorumPerfectNotified: true,
                     quorumViableNotified: true,
@@ -416,6 +418,7 @@ interface VotedEvent {
     discordChannelId: string | null;
     managerChatId: string | null;
     managerDiscordId: string | null;
+    coManagers: { chatId: string | null; discordId: string | null }[];
     quorumPerfectNotified: boolean;
     quorumViableNotified: boolean;
 }
@@ -435,23 +438,23 @@ async function broadcastVoteUpdate(event: VotedEvent, userDisplay: string): Prom
 }
 
 /**
- * DMs the manager the first time a quorum threshold is crossed. The notified flags are set
- * only once the DM landed on some platform; with no manager link or a failed send they stay
+ * DMs the managers (the original manager and every co-manager) the first time a quorum
+ * threshold is crossed. The notified flags are set only once a DM landed on some platform for
+ * some manager; with no manager link or a failed send they stay
  * unset and a later vote retries. Voting reminders stop on `quorumReachedAt`, not on these.
  */
 async function notifyManagerOfQuorum(event: VotedEvent, quorum: { viable: boolean; perfect: boolean }): Promise<void> {
-    if (!event.managerChatId && !event.managerDiscordId) return;
+    const { managerRecipients, sendDirectMessageToManagers, isDelivered } = await import("@/features/notifications");
+    if (managerRecipients(event).length === 0) return;
 
-    const { sendDirectMessage, isDelivered } = await import("@/features/notifications");
     const { getBaseUrl } = await import("@/shared/lib/url");
     const link = `${getBaseUrl()}/e/${event.slug}/manage`;
-    const managerTarget = { telegramChatId: event.managerChatId, discordUserId: event.managerDiscordId };
 
     // 1. Perfect Match (Supersedes Viable)
     if (quorum.perfect) {
         if (event.quorumPerfectNotified) return;
-        const result = await sendDirectMessage(
-            managerTarget,
+        const result = await sendDirectMessageToManagers(
+            event,
             { html: `🌟 <b>Perfect Match Found</b> for <b>${escapeHtml(event.title)}</b>!\n\nEveryone can make it and you have a host!\n\n👉 <a href="${link}">Finalize Now</a>` },
             { slug: event.slug, kind: "quorum-perfect" }
         );
@@ -468,8 +471,8 @@ async function notifyManagerOfQuorum(event: VotedEvent, quorum: { viable: boolea
 
     // 2. Viable Match
     if (quorum.viable && !event.quorumViableNotified) {
-        const result = await sendDirectMessage(
-            managerTarget,
+        const result = await sendDirectMessageToManagers(
+            event,
             { html: `🎉 <b>Viable Quorum Reached</b> for <b>${escapeHtml(event.title)}</b>!\n\nYou have enough players for a game.\n\n👉 <a href="${link}">Manage Event</a>` },
             { slug: event.slug, kind: "quorum-viable" }
         );

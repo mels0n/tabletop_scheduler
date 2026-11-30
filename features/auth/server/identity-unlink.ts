@@ -37,8 +37,8 @@ const PLATFORM_NAME_COOKIE: Record<Platform, string> = {
  * - Participant rows across all events (Discord: id + username; Telegram: the verified
  *   numeric chatId — the user-typed handle text is their own input, not platform API data,
  *   and per-participant unlink preserves it the same way).
- * - Manager identity on every event they manage (this removes that platform's magic-link
- *   recovery for those events — the UI must warn before calling).
+ * - Manager identity on every event they manage, and every co-manager row they linked (this
+ *   removes that platform's magic-link recovery for those events — the UI must warn before calling).
  * - Their pending LoginToken rows.
  * - Their DmPreference row for that platform.
  * - The session cookies themselves.
@@ -77,6 +77,12 @@ export async function unlinkPlatformEverywhere(platform: Platform): Promise<{ su
                     data: { managerDiscordId: null, managerDiscordUsername: null }
                 })).count;
 
+                // A co-manager's linked account is identity data too (ADR 0006).
+                await tx.eventCoManager.updateMany({
+                    where: { discordId: identityId },
+                    data: { discordId: null, discordUsername: null }
+                });
+
                 await tx.loginToken.deleteMany({ where: { discordId: identityId } });
             } else {
                 participantCount = (await tx.participant.updateMany({
@@ -88,6 +94,11 @@ export async function unlinkPlatformEverywhere(platform: Platform): Promise<{ su
                     where: { managerChatId: identityId },
                     data: { managerChatId: null }
                 })).count;
+
+                await tx.eventCoManager.updateMany({
+                    where: { chatId: identityId },
+                    data: { chatId: null, telegramHandle: null }
+                });
 
                 await tx.loginToken.deleteMany({ where: { chatId: identityId } });
             }
