@@ -34,7 +34,7 @@ export function CoManagerLinkNotice({ name, link, onDone }: CoManagerLinkNoticeP
     return (
         <div className="p-3 bg-maybe-bg border border-maybe rounded-control space-y-2" role="status">
             <p className="text-xs text-maybe">
-                <b>Link for {name}.</b> It works like their own admin link: whoever opens it can manage
+                <b>Link for <span translate="no">{name}</span>.</b> It works like their own admin link: whoever opens it can manage
                 this event. Share it privately. It is shown only once, so copy it now.
             </p>
             <div className="flex items-center gap-2">

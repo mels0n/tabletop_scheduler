@@ -19,9 +19,10 @@ export type DatePreset =
     | "weekdayMonthDayTime"
     | "time"
     | "hour"
+    | "hourCompact"
     | "weekdayShort";
 
-const PRESETS: Record<DatePreset, Intl.DateTimeFormatOptions> = {
+const PRESETS: Record<Exclude<DatePreset, "hourCompact">, Intl.DateTimeFormatOptions> = {
     weekdayMonthDay: { weekday: "short", month: "short", day: "numeric" },
     fullDate: { weekday: "long", month: "long", day: "numeric" },
     fullDateYear: { weekday: "long", month: "long", day: "numeric", year: "numeric" },
@@ -39,14 +40,49 @@ const PRESETS: Record<DatePreset, Intl.DateTimeFormatOptions> = {
 /** Locale used before the reader's own is known (server render, first client render). */
 export const FALLBACK_LOCALE = "en-US";
 
+let cachedRaw: string | undefined;
+let cachedLocale = FALLBACK_LOCALE;
+
 /** The reader's preferred locale, or the fallback when it is unavailable or invalid. */
 export function readerLocale(): string {
-    if (typeof navigator === "undefined" || !navigator.language) return FALLBACK_LOCALE;
+    const raw = typeof navigator === "undefined" ? undefined : navigator.language;
+    if (!raw) return FALLBACK_LOCALE;
+    if (raw === cachedRaw) return cachedLocale;
+    let resolved: string;
     try {
-        return Intl.DateTimeFormat.supportedLocalesOf(navigator.language)[0] ?? FALLBACK_LOCALE;
+        resolved = Intl.DateTimeFormat.supportedLocalesOf(raw)[0] ?? FALLBACK_LOCALE;
     } catch {
-        return FALLBACK_LOCALE;
+        resolved = FALLBACK_LOCALE;
     }
+    cachedRaw = raw;
+    cachedLocale = resolved;
+    return resolved;
+}
+
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
+function formatterFor(locale: string, preset: Exclude<DatePreset, "hourCompact">): Intl.DateTimeFormat {
+    const key = `${locale}|${preset}`;
+    let formatter = formatters.get(key);
+    if (!formatter) {
+        formatter = new Intl.DateTimeFormat(locale, PRESETS[preset]);
+        formatters.set(key, formatter);
+    }
+    return formatter;
+}
+
+/**
+ * A compact hour for tight calendar cells: "3p" or "10a" in 12-hour locales, the bare
+ * hour ("15") in 24-hour locales.
+ */
+function formatHourCompact(date: Date, locale: string): string {
+    const formatter = formatterFor(locale, "hour");
+    const parts = formatter.formatToParts(date);
+    const hour = parts.find((p) => p.type === "hour")?.value ?? "";
+    const hourCycle = formatter.resolvedOptions().hourCycle;
+    if (hourCycle !== "h11" && hourCycle !== "h12") return hour;
+    const period = parts.find((p) => p.type === "dayPeriod")?.value ?? "";
+    return `${hour}${period.charAt(0).toLowerCase()}`;
 }
 
 /** Formats a date with a preset in the given locale (default: the reader's). */
@@ -55,5 +91,18 @@ export function formatLocaleDate(
     preset: DatePreset,
     locale: string = readerLocale(),
 ): string {
-    return new Intl.DateTimeFormat(locale, PRESETS[preset]).format(new Date(date));
+    const value = new Date(date);
+    if (preset === "hourCompact") return formatHourCompact(value, locale);
+    return formatterFor(locale, preset).format(value);
+}
+
+/** Short weekday names for a Sunday-first calendar grid, in the given locale. */
+export function weekdayLabels(locale: string): string[] {
+    // 2023-01-01 was a Sunday; labels follow the Sunday-first grid.
+    return Array.from({ length: 7 }, (_, i) => formatLocaleDate(new Date(2023, 0, 1 + i), "weekdayShort", locale));
+}
+
+/** A blog post date such as "January 1, 2026". Pinned to UTC and en-US so the post date never shifts by timezone. */
+export function formatPostDate(date: Date | string | number): string {
+    return new Date(date).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
 }

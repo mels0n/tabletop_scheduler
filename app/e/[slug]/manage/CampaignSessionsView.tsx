@@ -225,7 +225,7 @@ export function CampaignSessionsView({ slug, groups, minPlayers }: Props) {
                                 )}
                                 <span className="text-xs text-mist tabular-nums">
                                     {group.noVotes ? '' : `${group.attendees.length}/${minPlayers} · `}
-                                    {isActive ? `${checkedSlots.length} of ${group.slots.length} dates` : `${group.slots.length} date${group.slots.length !== 1 ? 's' : ''}`}
+                                    {isActive ? <><span>{checkedSlots.length}</span> of {group.slots.length} dates</> : `${group.slots.length} date${group.slots.length !== 1 ? 's' : ''}`}
                                 </span>
                                 {!group.noVotes && !isActive && (
                                     <span className="text-xs font-semibold text-gold-bright bg-surface-2 border border-gold px-1.5 py-0.5 rounded ml-1 transition-colors">
@@ -426,7 +426,7 @@ export function CampaignSessionsView({ slug, groups, minPlayers }: Props) {
                                         className="px-5 py-2 bg-gold hover:bg-gold-bright disabled:opacity-50 disabled:cursor-not-allowed text-on-gold rounded-control font-medium text-sm transition-all flex items-center gap-2"
                                     >
                                         {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
-                                        Confirm {checkedSlots.length} Session{checkedSlots.length !== 1 ? 's' : ''}
+                                        Confirm <span>{checkedSlots.length}</span> Session{checkedSlots.length !== 1 ? 's' : ''}
                                     </button>
                                 </div>
                             </div>

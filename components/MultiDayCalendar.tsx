@@ -6,17 +6,13 @@ import {
     getDay, addMonths, subMonths, isBefore, startOfDay, isToday,
 } from "date-fns";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { formatLocaleDate } from "@/shared/lib/locale-date";
+import { formatLocaleDate, weekdayLabels } from "@/shared/lib/locale-date";
 import { useReaderLocale } from "@/shared/lib/hooks/useReaderLocale";
 
 interface MultiDayCalendarProps {
     selectedDates: string[]; // YYYY-MM-DD strings
     onDatesChange: (dates: string[]) => void;
 }
-
-// 2023-01-01 was a Sunday; labels follow the Sunday-first grid.
-const dayLabels = (locale: string) =>
-    Array.from({ length: 7 }, (_, i) => formatLocaleDate(new Date(2023, 0, 1 + i), "weekdayShort", locale));
 
 export function MultiDayCalendar({ selectedDates, onDatesChange }: MultiDayCalendarProps) {
     const locale = useReaderLocale();
@@ -89,8 +85,8 @@ export function MultiDayCalendar({ selectedDates, onDatesChange }: MultiDayCalen
 
             {/* Day-of-week header */}
             <div className="grid grid-cols-7 mb-1">
-                {dayLabels(locale).map((d) => (
-                    <div key={d} className="text-center text-xs text-mist font-medium py-1">
+                {weekdayLabels(locale).map((d, i) => (
+                    <div key={i} className="text-center text-xs text-mist font-medium py-1">
                         {d}
                     </div>
                 ))}

@@ -285,7 +285,7 @@ export function VotingInterface({ eventId, initialSlots, participants, slug, ser
                                             : "bg-surface-2 text-mist border-line-strong"
                                     )}>
                                         {linkTelegram && <Check className="w-3 h-3" aria-hidden="true" />}
-                                        Link my Telegram{telegramIdentity ? ` @${telegramIdentity.handle}` : ""}
+                                        Link my Telegram{telegramIdentity && <> <span translate="no">@{telegramIdentity.handle}</span></>}
                                     </span>
                                 </label>
                             )}
@@ -304,7 +304,7 @@ export function VotingInterface({ eventId, initialSlots, participants, slug, ser
                                             : "bg-surface-2 text-mist border-line-strong"
                                     )}>
                                         {linkDiscord && <Check className="w-3 h-3" aria-hidden="true" />}
-                                        Link my Discord{discordIdentity ? ` ${discordIdentity.username}` : ""}
+                                        Link my Discord{discordIdentity && <> <span translate="no">{discordIdentity.username}</span></>}
                                     </span>
                                 </label>
                             )}
@@ -436,9 +436,9 @@ export function VotingInterface({ eventId, initialSlots, participants, slug, ser
                                                 <ClientDate date={slot.startTime} format="time" /> - <ClientDate date={slot.endTime} format="time" /> <ClientTimezone className="text-mist ml-1" />
                                             </p>
                                             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                                                <span className="chip text-yes">{slot.counts.yes} Yes</span>
-                                                <span className="chip text-maybe">{slot.counts.maybe} If Needed</span>
-                                                <span className="chip text-no">{slot.counts.no} No</span>
+                                                <span className="chip text-yes"><span>{slot.counts.yes}</span> Yes</span>
+                                                <span className="chip text-maybe"><span>{slot.counts.maybe}</span> If Needed</span>
+                                                <span className="chip text-no"><span>{slot.counts.no}</span> No</span>
                                                 {hasHostOffer && (
                                                     <span className="chip text-gold-bright" title="Someone offered to host this time">
                                                         <Home className="w-3 h-3" aria-hidden="true" />
@@ -529,7 +529,7 @@ export function VotingInterface({ eventId, initialSlots, participants, slug, ser
             {/* Right Col: Participants List */}
             <div className="space-y-6 lg:sticky lg:top-20 self-start lg:max-h-[calc(100vh-6rem)] lg:overflow-y-auto">
                 <div className="bg-surface p-6 rounded-card border border-line">
-                    <h3 className="text-lg font-semibold text-parchment mb-4">Participants ({participants.length})</h3>
+                    <h3 className="text-lg font-semibold text-parchment mb-4">Participants (<span>{participants.length}</span>)</h3>
                     <ul className="space-y-3">
                         {participants.map(p => (
                             <li key={p.id} className="flex items-center gap-3 text-parchment-2">

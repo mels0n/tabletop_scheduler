@@ -737,9 +737,9 @@ export default async function ManageEventPage(props: PageProps) {
                                                                     <span key={`u-${i}`} data-dot className="w-3 h-3 rounded-full bg-line-strong shrink-0" />
                                                                 ))}
                                                                 <span className="ml-2 text-xs text-mist">
-                                                                    {slot.yesCount} yes
-                                                                    {slot.maybeCount > 0 && ` · ${slot.maybeCount} maybe`}
-                                                                    {slot.noCount > 0 && ` · ${slot.noCount} no`}
+                                                                    <span>{slot.yesCount}</span> yes
+                                                                    {slot.maybeCount > 0 && <> · <span>{slot.maybeCount}</span> maybe</>}
+                                                                    {slot.noCount > 0 && <> · <span>{slot.noCount}</span> no</>}
                                                                 </span>
                                                             </div>
                                                         </div>

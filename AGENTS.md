@@ -67,6 +67,12 @@ they test as `*.test.ts` or `*.test.tsx`.
 - Throw the typed errors from `shared/errors`; route handlers map them to a
   response with `toResponse`.
 - Log with `shared/lib/logger`, not `console.*`.
+- Browser-rendered dates use `ClientDate` or the `formatLocaleDate` presets from
+  `shared/lib/locale-date`, never date-fns `format` for display. Bot and chat text
+  stays en-US.
+- User-entered names, titles, locations and chat handles get `translate="no"`, so
+  browser page translation leaves them alone. A number that changes live sits in its
+  own element. See `docs/adr/0008-browser-translation-instead-of-i18n.md`.
 - Escape user text (titles, names, locations) with `shared/lib/escape` before it
   goes into a Telegram or Discord message.
 

@@ -6,6 +6,9 @@
  * ("Failed to execute 'removeChild' on 'Node'") and the page goes blank. This applies the
  * widely used workaround from facebook/react#11538: ignore a removeChild or insertBefore
  * whose node is no longer a child of the parent it is called on.
+ *
+ * The patch is deliberately global and also hides genuine DOM bugs of the same shape,
+ * see docs/adr/0008-browser-translation-instead-of-i18n.md.
  */
 
 const INSTALLED = Symbol.for("tabletop.translationGuard");
@@ -28,7 +31,10 @@ export function installTranslationGuard(): void {
 
     const originalInsertBefore = proto.insertBefore;
     proto.insertBefore = function insertBefore<T extends Node>(this: Node, newNode: T, referenceNode: Node | null): T {
-        if (referenceNode && referenceNode.parentNode !== this) return newNode;
+        // The reference was swapped out by translation: append rather than throw.
+        if (referenceNode && referenceNode.parentNode !== this) {
+            return originalInsertBefore.call(this, newNode, null) as T;
+        }
         return originalInsertBefore.call(this, newNode, referenceNode) as T;
     };
 }

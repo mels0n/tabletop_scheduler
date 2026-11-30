@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { formatLocaleDate, readerLocale, FALLBACK_LOCALE, type DatePreset } from './locale-date';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { formatLocaleDate, formatPostDate, weekdayLabels, readerLocale, FALLBACK_LOCALE, type DatePreset } from './locale-date';
 
 const d = new Date(2026, 10, 12, 15, 30); // Nov 12 2026, local time
 
@@ -22,13 +22,71 @@ describe('formatLocaleDate', () => {
     });
 
     it('formats every preset without a numeric-only month', () => {
-        const presets: DatePreset[] = ['weekdayMonthDay', 'fullDate', 'fullDateYear', 'monthDay', 'monthDayYear', 'monthYear', 'monthShort', 'dateTime', 'weekdayMonthDayTime'];
-        for (const p of presets) expect(formatLocaleDate(d, p, 'en-US')).toMatch(/Nov/);
+        const withMonth: DatePreset[] = ['weekdayMonthDay', 'fullDate', 'fullDateYear', 'monthDay', 'monthDayYear', 'monthYear', 'monthShort', 'dateTime', 'weekdayMonthDayTime'];
+        for (const p of withMonth) expect(formatLocaleDate(d, p, 'en-US')).toMatch(/Nov/);
+    });
+
+    it('formats the time, hour and weekday presets', () => {
+        expect(formatLocaleDate(d, 'time', 'en-US')).toMatch(/^3:30\sPM$/);
+        expect(formatLocaleDate(d, 'hour', 'en-US')).toMatch(/^3\sPM$/);
+        expect(formatLocaleDate(d, 'weekdayShort', 'en-US')).toBe('Thu');
+        expect(formatLocaleDate(d, 'weekdayShort', 'de-DE')).toMatch(/^Do/);
+    });
+
+    it('formats the compact hour for 12-hour and 24-hour locales', () => {
+        expect(formatLocaleDate(new Date(2026, 10, 12, 15), 'hourCompact', 'en-US')).toBe('3p');
+        expect(formatLocaleDate(new Date(2026, 10, 12, 10), 'hourCompact', 'en-US')).toBe('10a');
+        expect(formatLocaleDate(new Date(2026, 10, 12, 15), 'hourCompact', 'de-DE')).toBe('15');
+    });
+});
+
+describe('weekdayLabels', () => {
+    it('is Sunday-first with seven entries', () => {
+        const labels = weekdayLabels('en-US');
+        expect(labels).toHaveLength(7);
+        expect(labels[0]).toBe('Sun');
+        expect(labels[6]).toBe('Sat');
+    });
+});
+
+describe('formatPostDate', () => {
+    it('renders the UTC day whatever the process timezone is', () => {
+        const prev = process.env.TZ;
+        process.env.TZ = 'America/Los_Angeles';
+        try {
+            expect(formatPostDate('2026-01-01')).toBe('January 1, 2026');
+            expect(formatPostDate(new Date('2026-01-01T00:00:00Z'))).toBe('January 1, 2026');
+        } finally {
+            if (prev === undefined) delete process.env.TZ;
+            else process.env.TZ = prev;
+        }
     });
 });
 
 describe('readerLocale', () => {
-    it('falls back when there is no navigator', () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it('uses the browser language when it is supported', () => {
+        vi.stubGlobal('navigator', { language: 'de-DE' });
+        expect(readerLocale()).toBe('de-DE');
+    });
+
+    it('falls back for an invalid language tag', () => {
+        vi.stubGlobal('navigator', { language: '!!invalid' });
         expect(readerLocale()).toBe(FALLBACK_LOCALE);
+    });
+
+    it('falls back when navigator is undefined', () => {
+        vi.stubGlobal('navigator', undefined);
+        expect(readerLocale()).toBe(FALLBACK_LOCALE);
+    });
+
+    it('follows a language change after a first lookup', () => {
+        vi.stubGlobal('navigator', { language: 'fr-FR' });
+        expect(readerLocale()).toBe('fr-FR');
+        vi.stubGlobal('navigator', { language: 'de-DE' });
+        expect(readerLocale()).toBe('de-DE');
     });
 });
