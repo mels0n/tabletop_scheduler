@@ -439,12 +439,15 @@ async function broadcastVoteUpdate(event: VotedEvent, userDisplay: string): Prom
 
 /**
  * DMs the managers (the original manager and every co-manager) the first time a quorum
- * threshold is crossed. The notified flags are set only once a DM landed on some platform for
- * some manager; with no manager link or a failed send they stay
- * unset and a later vote retries. Voting reminders stop on `quorumReachedAt`, not on these.
+ * threshold is crossed. The notified flags are set only once the ORIGINAL manager is covered
+ * (see `ownerCovered`): their DM was delivered, they opted out, or they have no reachable
+ * platform and a co-manager got it. A failed owner send leaves the flags unset even when a
+ * co-manager's landed, so a later vote retries; that retry DMs the co-managers again (there is
+ * no per-recipient delivery record, by design). Voting reminders stop on `quorumReachedAt`,
+ * not on these.
  */
 async function notifyManagerOfQuorum(event: VotedEvent, quorum: { viable: boolean; perfect: boolean }): Promise<void> {
-    const { managerRecipients, sendDirectMessageToManagers, isDelivered } = await import("@/features/notifications");
+    const { managerRecipients, sendDirectMessageToManagers, ownerCovered } = await import("@/features/notifications");
     if (managerRecipients(event).length === 0) return;
 
     const { getBaseUrl } = await import("@/shared/lib/url");
@@ -458,7 +461,7 @@ async function notifyManagerOfQuorum(event: VotedEvent, quorum: { viable: boolea
             { html: `🌟 <b>Perfect Match Found</b> for <b>${escapeHtml(event.title)}</b>!\n\nEveryone can make it and you have a host!\n\n👉 <a href="${link}">Finalize Now</a>` },
             { slug: event.slug, kind: "quorum-perfect" }
         );
-        if (isDelivered(result)) {
+        if (ownerCovered(result)) {
             // Update both flags to prevent downgrading or double-pinging
             await prisma.event.update({
                 where: { id: event.id },
@@ -476,7 +479,7 @@ async function notifyManagerOfQuorum(event: VotedEvent, quorum: { viable: boolea
             { html: `🎉 <b>Viable Quorum Reached</b> for <b>${escapeHtml(event.title)}</b>!\n\nYou have enough players for a game.\n\n👉 <a href="${link}">Manage Event</a>` },
             { slug: event.slug, kind: "quorum-viable" }
         );
-        if (isDelivered(result)) {
+        if (ownerCovered(result)) {
             await prisma.event.update({
                 where: { id: event.id },
                 data: { quorumViableNotified: true }

@@ -20,8 +20,8 @@ import {
 } from '@/features/event-management/server/co-managers';
 import { ManagersCard } from './ManagersCard';
 
-const sam = { id: 'cm1', name: 'Sam', createdAt: new Date('2026-11-01'), lastUsedAt: null, hasTelegram: true, hasDiscord: false };
-const kim = { id: 'cm2', name: 'Kim', createdAt: new Date('2026-11-02'), lastUsedAt: null, hasTelegram: false, hasDiscord: true };
+const sam = { id: 'cm1', name: 'Sam', createdAt: new Date('2026-11-01'), lastUsedAt: null, hasTelegram: true, hasDiscord: false, addedByName: null, addedByViewer: false, addedCount: 0, canReissue: true };
+const kim = { id: 'cm2', name: 'Kim', createdAt: new Date('2026-11-02'), lastUsedAt: null, hasTelegram: false, hasDiscord: true, addedByName: 'Sam', addedByViewer: false, addedCount: 0, canReissue: true };
 
 function renderCard(over: Partial<React.ComponentProps<typeof ManagersCard>> = {}) {
     return render(
@@ -33,7 +33,6 @@ function renderCard(over: Partial<React.ComponentProps<typeof ManagersCard>> = {
             viewerRole="owner"
             viewerCoManagerId={null}
             maxCoManagers={5}
-            botUsername="TestBot"
             discordOAuthEnabled={true}
             {...over}
         />,
@@ -123,7 +122,7 @@ describe('ManagersCard', () => {
     });
 
     it('removes a co-manager after a confirm and refreshes', async () => {
-        vi.mocked(removeCoManager).mockResolvedValue({ success: true, removedSelf: false });
+        vi.mocked(removeCoManager).mockResolvedValue({ success: true, removedSelf: false, removedCount: 1 });
         renderCard();
         fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[1]);
         await waitFor(() => expect(removeCoManager).toHaveBeenCalledWith('evt', 'cm2'));
@@ -132,7 +131,7 @@ describe('ManagersCard', () => {
     });
 
     it('sends a co-manager who removed themselves to the public event page', async () => {
-        vi.mocked(removeCoManager).mockResolvedValue({ success: true, removedSelf: true });
+        vi.mocked(removeCoManager).mockResolvedValue({ success: true, removedSelf: true, removedCount: 1 });
         renderCard({ viewerRole: 'co-manager', viewerCoManagerId: 'cm1' });
         fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0]);
         expect(vi.mocked(window.confirm).mock.calls[0][0]).toMatch(/Remove yourself/);
@@ -161,8 +160,8 @@ describe('ManagersCard', () => {
         expect(screen.queryByRole('link', { name: 'Link Discord' })).toBeNull();
     });
 
-    it('opens the bot deep link with the minted token when linking Telegram', async () => {
-        vi.mocked(startCoManagerTelegramLink).mockResolvedValue({ success: true, token: 'tok123' });
+    it('opens the bot deep link returned by the action when linking Telegram', async () => {
+        vi.mocked(startCoManagerTelegramLink).mockResolvedValue({ success: true, link: 'https://t.me/TestBot?start=cml_tok123' });
         const open = vi.spyOn(window, 'open').mockReturnValue(null);
         renderCard({ viewerRole: 'co-manager', viewerCoManagerId: 'cm2' }); // Kim: no Telegram yet
         fireEvent.click(screen.getByRole('button', { name: 'Link Telegram' }));
@@ -176,6 +175,36 @@ describe('ManagersCard', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Unlink Telegram' }));
         await waitFor(() => expect(unlinkCoManagerPlatform).toHaveBeenCalledWith('evt', 'telegram'));
         await waitFor(() => expect(nav.refresh).toHaveBeenCalled());
+    });
+
+    it('shows who added each co-manager', () => {
+        renderCard({ viewerRole: 'co-manager', viewerCoManagerId: 'cm1', coManagers: [sam, { ...kim, addedByViewer: true }] });
+        expect(screen.getByText('Sam').closest('li')!.textContent).toContain('Added by the original manager');
+        expect(screen.getByText('Kim').closest('li')!.textContent).toContain('Added by you');
+        const other = renderCard({ coManagers: [sam, kim] });
+        expect(other.getAllByText(/Added by Sam/)).toHaveLength(1);
+    });
+
+    it('hides Reissue where the viewer is not allowed to reissue', () => {
+        renderCard({ viewerRole: 'co-manager', viewerCoManagerId: 'cm2', coManagers: [{ ...sam, canReissue: false }, kim] });
+        expect(screen.getAllByRole('button', { name: 'Reissue link' })).toHaveLength(1);
+        expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(2);
+    });
+
+    it('names how many people a removal also removes', async () => {
+        vi.mocked(removeCoManager).mockResolvedValue({ success: true, removedSelf: false, removedCount: 3 });
+        renderCard({ coManagers: [{ ...sam, addedCount: 2 }, kim] });
+        fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[0]);
+        expect(vi.mocked(window.confirm).mock.calls[0][0]).toMatch(/also removes the 2 people they added/);
+        await waitFor(() => expect(removeCoManager).toHaveBeenCalledWith('evt', 'cm1'));
+    });
+
+    it('says a self reissue disconnects the linked identity and keeps the new link visible', async () => {
+        vi.mocked(reissueCoManagerLink).mockResolvedValue({ success: true, coManager: sam, link: 'https://tt.example/mine', reissuedSelf: true });
+        renderCard({ viewerRole: 'co-manager', viewerCoManagerId: 'cm1' });
+        fireEvent.click(screen.getAllByRole('button', { name: 'Reissue link' })[0]);
+        expect(vi.mocked(window.confirm).mock.calls[0][0]).toMatch(/Reissue your own link.*linked Telegram and Discord are disconnected/);
+        expect(((await screen.findByLabelText('Admin link for Sam')) as HTMLInputElement).value).toBe('https://tt.example/mine');
     });
 
     it('has no em dashes in its copy', () => {

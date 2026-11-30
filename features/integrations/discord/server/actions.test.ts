@@ -270,13 +270,13 @@ describe('recoverDiscordManagerLink', () => {
 
         it('keeps the Discord specific refusals when no co-manager matches the username', async () => {
             coManagerCount.mockResolvedValue(1);
-            mockRecoverManagerLink.mockResolvedValue({ error: 'Handle does not match our records.' });
+            mockRecoverManagerLink.mockResolvedValue({ error: 'Handle does not match our records.', code: 'NO_MATCH' });
             expect(await recoverDiscordManagerLink('abc', 'mallory')).toEqual({
                 error: 'Discord username does not match our records.',
             });
 
             mockPrisma.event.findUnique.mockResolvedValue(linked({ managerDiscordId: null }));
-            mockRecoverManagerLink.mockResolvedValue({ error: 'No manager linked to this event.' });
+            mockRecoverManagerLink.mockResolvedValue({ error: 'No manager linked to this event.', code: 'NO_MATCH' });
             expect(await recoverDiscordManagerLink('abc', 'mallory')).toEqual({
                 error: 'No Discord account linked to this event.',
             });

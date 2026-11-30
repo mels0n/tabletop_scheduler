@@ -18,7 +18,7 @@ import {
  * point is `recoverManagerLink`, which calls this after the owner path found no match.
  *
  * A co-manager who linked Telegram or Discord can ask for a login link by typing that
- * linked handle. Exactly like the owner flow, nothing is rotated: a 15-minute single-use
+ * linked handle. Exactly like the owner flow, nothing is rotated: a 15-minute
  * login link is DMed to the matched platform only, so nobody can lock a co-manager out.
  */
 
@@ -45,6 +45,7 @@ export async function recoverCoManagerLink(
         (await prisma.eventCoManager.findMany({
             where: { eventId: event.id, OR: [{ chatId: { not: null } }, { discordId: { not: null } }] },
             select: { id: true, chatId: true, telegramHandle: true, discordId: true, discordUsername: true },
+            orderBy: { createdAt: "asc" },
         })) ?? [];
 
     for (const row of rows) {

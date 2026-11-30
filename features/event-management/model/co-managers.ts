@@ -15,8 +15,7 @@ export const CO_MANAGER_NAME_MAX_LENGTH = 40;
 /** Display label chosen by whoever adds the co-manager: trimmed, 1 to 40 characters. */
 export const coManagerNameSchema = z.string().trim().min(1).max(CO_MANAGER_NAME_MAX_LENGTH);
 
-/** Telegram deep-link payload prefix (`t.me/<bot>?start=cml_<token>`) that links a co-manager's Telegram. */
-export const CO_MANAGER_LINK_PREFIX = "cml_";
+export { CO_MANAGER_LINK_PREFIX } from "@/shared/lib/co-manager-link";
 
 /** A co-manager Telegram link token stays valid this long and works once. */
 export const CO_MANAGER_LINK_TTL_MS = 15 * 60 * 1000;
@@ -36,6 +35,7 @@ export const coManagerSelect = {
     discordId: true,
     createdAt: true,
     lastUsedAt: true,
+    addedById: true,
 } as const;
 
 export type CoManagerRow = {
@@ -45,6 +45,8 @@ export type CoManagerRow = {
     discordId: string | null;
     createdAt: Date;
     lastUsedAt: Date | null;
+    /** The co-manager who added this one; null when the original manager did. */
+    addedById: string | null;
 };
 
 /** Manage page only: what the organizers' list shows. No hash and no platform IDs. */
@@ -55,9 +57,55 @@ export type CoManagerDto = {
     lastUsedAt: Date | null;
     hasTelegram: boolean;
     hasDiscord: boolean;
+    /** Name of the co-manager who added this one; null when the original manager did. */
+    addedByName: string | null;
+    /** The viewer is the co-manager who added this one. */
+    addedByViewer: boolean;
+    /** Everyone this co-manager added, directly or through others. Removing them removes these too. */
+    addedCount: number;
+    /** The viewer may reissue this link: the owner, the holder, or someone who added them (transitively). */
+    canReissue: boolean;
 };
 
-export function toCoManagerDto(row: CoManagerRow): CoManagerDto {
+/** Who is looking: the original manager, or one co-manager. */
+export type CoManagerViewer = { role: "owner" } | { role: "co-manager"; coManagerId: string };
+
+type Tree = ReadonlyArray<{ id: string; addedById: string | null }>;
+
+/**
+ * Every co-manager `rootId` added, directly or through the people they added. Excludes the root.
+ * Walks the rows already loaded for the event, so it works whether or not the database enforces
+ * the self-referencing foreign key.
+ */
+export function descendantIds(rows: Tree, rootId: string): string[] {
+    const found: string[] = [];
+    const seen = new Set<string>([rootId]);
+    let frontier = [rootId];
+    while (frontier.length > 0) {
+        const next = rows.filter((r) => r.addedById && frontier.includes(r.addedById) && !seen.has(r.id)).map((r) => r.id);
+        next.forEach((id) => seen.add(id));
+        found.push(...next);
+        frontier = next;
+    }
+    return found;
+}
+
+/**
+ * Whether the viewer may reissue `targetId`'s link: the owner always, a co-manager for their own
+ * row or for anyone they added (transitively). A sibling or a person's own adder may not be
+ * reissued by the person they added.
+ */
+export function canReissueCoManager(rows: Tree, viewer: CoManagerViewer, targetId: string): boolean {
+    if (viewer.role === "owner") return true;
+    return viewer.coManagerId === targetId || descendantIds(rows, viewer.coManagerId).includes(targetId);
+}
+
+export function toCoManagerDto(
+    row: CoManagerRow,
+    context: { rows?: ReadonlyArray<CoManagerRow>; viewer?: CoManagerViewer } = {}
+): CoManagerDto {
+    const rows = context.rows ?? [row];
+    const viewer = context.viewer;
     return {
         id: row.id,
         name: row.name,
@@ -65,5 +113,14 @@ export function toCoManagerDto(row: CoManagerRow): CoManagerDto {
         lastUsedAt: row.lastUsedAt,
         hasTelegram: !!row.chatId,
         hasDiscord: !!row.discordId,
+        addedByName: row.addedById ? (rows.find((r) => r.id === row.addedById)?.name ?? null) : null,
+        addedByViewer: !!row.addedById && viewer?.role === "co-manager" && viewer.coManagerId === row.addedById,
+        addedCount: descendantIds(rows, row.id).length,
+        canReissue: viewer ? canReissueCoManager(rows, viewer, row.id) : false,
     };
+}
+
+/** The whole list for the manage page, each entry computed for `viewer`. */
+export function toCoManagerDtos(rows: ReadonlyArray<CoManagerRow>, viewer: CoManagerViewer): CoManagerDto[] {
+    return rows.map((row) => toCoManagerDto(row, { rows, viewer }));
 }

@@ -28,7 +28,20 @@ import { loadManagePage } from "./load";
  */
 interface PageProps {
     params: Promise<{ slug: string }>;
+    searchParams: Promise<{ notice?: string; error?: string }>;
 }
+
+/** One-line banners for the redirects that land on this page with `?notice=` or `?error=`. */
+const PAGE_MESSAGES: Record<string, { text: string; tone: "info" | "error" }> = {
+    "already-owner": {
+        text: "You are signed in as the original manager, so that co-manager link was not applied to this browser.",
+        tone: "info",
+    },
+    discord_link_failed: {
+        text: "Could not link that Discord account. It may already be linked to another co-manager of this event.",
+        tone: "error",
+    },
+};
 
 /**
  * @component ManageEventPage
@@ -47,6 +60,8 @@ interface PageProps {
  */
 export default async function ManageEventPage(props: PageProps) {
     const params = await props.params;
+    const query = await props.searchParams;
+    const message = PAGE_MESSAGES[query.notice ?? query.error ?? ""];
     // Security: Verify Admin Access Server-Side
     // Middleware only checks for cookie presence, not validity.
     const data = await loadManagePage(params.slug);
@@ -238,6 +253,14 @@ export default async function ManageEventPage(props: PageProps) {
     return (
         <div className="min-h-screen bg-ink text-parchment p-6 md:p-12">
             <div className="max-w-6xl mx-auto">
+                {message && (
+                    <p
+                        role="status"
+                        className={`mb-6 p-3 rounded-control border text-sm ${message.tone === "error" ? "border-no text-no" : "border-line-strong text-parchment-2"}`}
+                    >
+                        {message.text}
+                    </p>
+                )}
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-start">
 
                     {/* LEFT COLUMN */}
@@ -288,7 +311,6 @@ export default async function ManageEventPage(props: PageProps) {
                                 viewerRole={viewerRole}
                                 viewerCoManagerId={viewerCoManagerId}
                                 maxCoManagers={MAX_CO_MANAGERS}
-                                botUsername={botUsername || 'TabletopSchedulerBot'}
                                 discordOAuthEnabled={discordOAuthEnabled}
                             />
                         </div>

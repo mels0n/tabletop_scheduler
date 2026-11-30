@@ -496,6 +496,17 @@ describe('handleTelegramUpdate: /start cml_<token> co-manager Telegram link', ()
         expect(sent.mock.calls[0][1]).toContain('Invalid Link');
     });
 
+    it('answers "already linked" when the unique index refuses a concurrent link of the same account', async () => {
+        mockPrisma.eventCoManager.updateMany.mockRejectedValue(
+            Object.assign(new Error('unique'), { name: 'PrismaClientKnownRequestError', code: 'P2002' }),
+        );
+
+        await handleTelegramUpdate(linkUpdate());
+
+        expect(sent).toHaveBeenCalledTimes(1);
+        expect(sent.mock.calls[0][1]).toContain('already linked to another co-manager');
+    });
+
     it('scopes the write and the duplicate check to the event the token was minted for', async () => {
         mockPrisma.eventCoManager.findUnique.mockResolvedValue(row({ id: 'cmOther', eventId: 99 }));
 

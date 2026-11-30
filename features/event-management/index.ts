@@ -30,8 +30,9 @@ export {
     coManagerNameSchema,
     coManagerSelect,
     toCoManagerDto,
+    toCoManagerDtos,
 } from "./model/co-managers";
-export type { CoManagerDto, CoManagerPlatform } from "./model/co-managers";
+export type { CoManagerDto, CoManagerPlatform, CoManagerViewer } from "./model/co-managers";
 export { PARTICIPANT_NOT_OWNED, voteErrorMessage } from "./model/vote-errors";
 export { canTakeOpenSeat } from "./model/seating";
 export {
@@ -69,7 +70,7 @@ export {
 } from "./server/co-managers";
 export type {
     CoManagerLinkResult,
-    CoManagerLinkTokenResult,
+    CoManagerTelegramLinkResult,
     RemoveCoManagerResult,
     UnlinkCoManagerResult,
 } from "./server/co-managers";

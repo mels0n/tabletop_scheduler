@@ -65,6 +65,18 @@ describe('linkCoManagerDiscord', () => {
         expect(cm.updateMany).not.toHaveBeenCalled();
     });
 
+    it('maps a unique-index violation (a concurrent link of the same account) to the refusal', async () => {
+        cm.updateMany.mockRejectedValue(Object.assign(new Error('unique'), { name: 'PrismaClientKnownRequestError', code: 'P2002' }));
+
+        expect(await linkCoManagerDiscord('evt', USER)).toBe(false);
+    });
+
+    it('still throws any other database failure', async () => {
+        cm.updateMany.mockRejectedValue(new Error('db down'));
+
+        await expect(linkCoManagerDiscord('evt', USER)).rejects.toThrow('db down');
+    });
+
     it('reports false when the event is gone or the row vanished', async () => {
         mockPrisma.event.findUnique.mockResolvedValue(null);
         expect(await linkCoManagerDiscord('evt', USER)).toBe(false);

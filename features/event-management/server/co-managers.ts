@@ -7,14 +7,19 @@ import { getBaseUrl } from "@/shared/lib/url";
 import { hashToken, newToken } from "@/shared/lib/token";
 import { slugParam } from "@/shared/lib/action-params";
 import { AppError, ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/shared/errors";
+import { getServerConfig } from "@/shared/config/server";
+import { CO_MANAGER_LINK_PREFIX } from "@/shared/lib/co-manager-link";
 import { resolveEventAccess } from "@/features/auth/server/verify";
+import { setAdminCookie } from "@/features/auth/server/actions";
 import { generateCoManagerLinkToken } from "./recovery-tokens";
 import {
     MAX_CO_MANAGERS,
     coManagerPlatformSchema,
     coManagerIdSchema,
     coManagerNameSchema,
+    canReissueCoManager,
     coManagerSelect,
+    descendantIds,
     toCoManagerDto,
     type CoManagerDto,
 } from "../model/co-managers";
@@ -22,9 +27,12 @@ import {
 /**
  * Server actions for co-managers (ADR 0006). Every export is a public endpoint, so each one
  * checks admin rights first and scopes every co-manager lookup to the event in the URL.
- * Any manager, owner or co-manager, may add, reissue and remove. Nobody can remove or
- * replace the original manager here: the owner has no row, and the owner's own link and
- * identity are only reachable through the owner-only actions.
+ * Any manager, owner or co-manager, may add and remove. Each row records who added it
+ * (`addedById`, null for the owner), and removing a co-manager removes everyone they added, so a
+ * co-manager's access cannot outlive the person who vouched for them. Reissuing a link is
+ * narrower: the owner, the row's own holder, or whoever added them (transitively). Nobody can
+ * remove or replace the original manager here: the owner has no row, and the owner's own link
+ * and identity are only reachable through the owner-only actions.
  *
  * The raw link is returned once, by the action that minted it. Only its hash is stored.
  */
@@ -33,11 +41,13 @@ const log = Logger.get("CoManagerActions");
 
 type ActionFailure = { success?: undefined; error: string; code?: string };
 export type CoManagerLinkResult =
-    | { success: true; coManager: CoManagerDto; link: string; error?: undefined }
+    | { success: true; coManager: CoManagerDto; link: string; reissuedSelf?: boolean; error?: undefined }
     | ActionFailure;
-export type CoManagerLinkTokenResult = { success: true; token: string; error?: undefined } | ActionFailure;
+export type CoManagerTelegramLinkResult = { success: true; link: string; error?: undefined } | ActionFailure;
 export type UnlinkCoManagerResult = { success: true; error?: undefined } | ActionFailure;
-export type RemoveCoManagerResult = { success: true; removedSelf: boolean; error?: undefined } | ActionFailure;
+export type RemoveCoManagerResult =
+    | { success: true; removedSelf: boolean; removedCount: number; error?: undefined }
+    | ActionFailure;
 
 /** Serialises expected errors for the client; anything else is logged and made generic. */
 function toActionError(e: unknown, fallback: string): ActionFailure {
@@ -72,16 +82,17 @@ function linkFor(slug: string, rawToken: string): string {
 const capMessage = `An event can have at most ${MAX_CO_MANAGERS} co-managers. Remove one to add another.`;
 
 /**
- * Adds a co-manager and returns their admin link, once. Any manager may call it. The cap is
- * enforced after the insert as well as before it, so two concurrent adds cannot both slip in
- * past the limit: the one that pushes the count over removes its own row and fails.
+ * Adds a co-manager and returns their admin link, once. Any manager may call it, and the row
+ * records who did. The cap is enforced after the insert as well as before it: an add that sees
+ * the count over the limit removes its own row and fails. Two concurrent adds at the edge can
+ * therefore both fail; the caller just retries.
  */
 export async function addCoManager(slug: string, name: string): Promise<CoManagerLinkResult> {
     try {
         parseSlug(slug);
         const parsedName = coManagerNameSchema.safeParse(name);
         if (!parsedName.success) throw new ValidationError("Enter a name of 1 to 40 characters.");
-        await requireAccess(slug);
+        const access = await requireAccess(slug);
 
         const event = await prisma.event.findUnique({ where: { slug }, select: { id: true } });
         if (!event) throw new NotFoundError("Event not found");
@@ -91,7 +102,14 @@ export async function addCoManager(slug: string, name: string): Promise<CoManage
 
         const rawToken = newToken();
         const row = await prisma.eventCoManager.create({
-            data: { id: newToken(), eventId: event.id, name: parsedName.data, tokenHash: hashToken(rawToken) },
+            data: {
+                id: newToken(),
+                eventId: event.id,
+                name: parsedName.data,
+                tokenHash: hashToken(rawToken),
+                // Null = added by the original manager; otherwise the co-manager who did.
+                addedById: access.role === "co-manager" ? access.coManagerId : null,
+            },
             select: coManagerSelect,
         });
         if ((await prisma.eventCoManager.count({ where: { eventId: event.id } })) > MAX_CO_MANAGERS) {
@@ -108,16 +126,28 @@ export async function addCoManager(slug: string, name: string): Promise<CoManage
 
 /**
  * Rotates one co-manager's link token and returns the new link, once. The old link stops
- * working at once, and their linked Telegram and Discord identities are disconnected. Any manager may call it; the id must belong to this event.
+ * working at once, and their linked Telegram and Discord identities are disconnected. Allowed
+ * for the owner, for the co-manager themselves, and for whoever added them (transitively); any
+ * other manager gets a forbidden error. The id must belong to this event. When the caller
+ * reissues their own row, the new token is set as their admin cookie so they stay signed in.
  */
 export async function reissueCoManagerLink(slug: string, coManagerId: string): Promise<CoManagerLinkResult> {
     try {
         parseSlug(slug);
         parseCoManagerId(coManagerId);
-        await requireAccess(slug);
+        const access = await requireAccess(slug);
 
         const event = await prisma.event.findUnique({ where: { slug }, select: { id: true } });
         if (!event) throw new NotFoundError("Event not found");
+
+        const rows = (await prisma.eventCoManager.findMany({
+            where: { eventId: event.id },
+            select: { id: true, addedById: true },
+        })) as { id: string; addedById: string | null }[];
+        if (!rows.some((r) => r.id === coManagerId)) throw new NotFoundError("Co-manager not found");
+        if (!canReissueCoManager(rows, access, coManagerId)) {
+            throw new ForbiddenError("Only the original manager, this co-manager or the person who added them can reissue this link.");
+        }
 
         const rawToken = newToken();
         const { count } = await prisma.eventCoManager.updateMany({
@@ -142,17 +172,24 @@ export async function reissueCoManagerLink(slug: string, coManagerId: string): P
         });
         if (!row) throw new NotFoundError("Co-manager not found");
 
-        log.info("Co-manager link reissued", { slug });
-        return { success: true, coManager: toCoManagerDto(row), link: linkFor(slug, rawToken) };
+        // The caller's own cookie held the old token; swap it so the reissue does not sign them out.
+        const reissuedSelf = access.role === "co-manager" && access.coManagerId === coManagerId;
+        if (reissuedSelf) await setAdminCookie(slug, rawToken);
+
+        log.info("Co-manager link reissued", { slug, reissuedSelf });
+        return { success: true, coManager: toCoManagerDto(row), link: linkFor(slug, rawToken), reissuedSelf };
     } catch (e) {
         return toActionError(e, "Could not reissue the link. Please try again.");
     }
 }
 
 /**
- * Removes a co-manager, which revokes their link and any linked identity at once. Any manager
- * may remove any co-manager, themselves included; the owner has no row and cannot be removed.
- * A co-manager who removes themselves also loses their admin cookie.
+ * Removes a co-manager and everyone they added, directly or through others, which revokes
+ * their links and any linked identities at once. Any manager may remove any co-manager,
+ * themselves included; the owner has no row and cannot be removed. A caller whose own row is
+ * among the removed loses their admin cookie. The descendants are deleted explicitly in the
+ * same statement, so this holds even where the database does not enforce the self-referencing
+ * foreign key (which also cascades).
  */
 export async function removeCoManager(slug: string, coManagerId: string): Promise<RemoveCoManagerResult> {
     try {
@@ -163,30 +200,41 @@ export async function removeCoManager(slug: string, coManagerId: string): Promis
         const event = await prisma.event.findUnique({ where: { slug }, select: { id: true } });
         if (!event) throw new NotFoundError("Event not found");
 
-        const { count } = await prisma.eventCoManager.deleteMany({ where: { id: coManagerId, eventId: event.id } });
-        if (count !== 1) throw new NotFoundError("Co-manager not found");
+        const rows = (await prisma.eventCoManager.findMany({
+            where: { eventId: event.id },
+            select: { id: true, addedById: true },
+        })) as { id: string; addedById: string | null }[];
+        if (!rows.some((r) => r.id === coManagerId)) throw new NotFoundError("Co-manager not found");
 
-        const removedSelf = access.role === "co-manager" && access.coManagerId === coManagerId;
+        const ids = [coManagerId, ...descendantIds(rows, coManagerId)];
+        const { count } = await prisma.eventCoManager.deleteMany({ where: { id: { in: ids }, eventId: event.id } });
+        if (count < 1) throw new NotFoundError("Co-manager not found");
+
+        const removedSelf = access.role === "co-manager" && ids.includes(access.coManagerId);
         if (removedSelf) {
             (await cookies()).delete(`tabletop_admin_${slug}`);
         }
 
-        log.info("Co-manager removed", { slug, removedSelf });
-        return { success: true, removedSelf };
+        // Not `count`: the FK cascade may delete a descendant before the statement reaches it.
+        log.info("Co-manager removed", { slug, removedSelf, removedCount: ids.length });
+        return { success: true, removedSelf, removedCount: ids.length };
     } catch (e) {
         return toActionError(e, "Could not remove the co-manager. Please try again.");
     }
 }
 
 /**
- * Co-manager only: mints the single-use token for `t.me/<bot>?start=cml_<token>`, which links
- * the caller's own Telegram account to their own co-manager row. The owner has no row and uses
- * `startTelegramRecovery` instead.
+ * Co-manager only: mints a 15-minute token and returns the full `t.me/<bot>?start=cml_<token>`
+ * deep link, which links the caller's own Telegram account to their own co-manager row. The
+ * owner has no row and uses `startTelegramRecovery` instead.
  */
-export async function startCoManagerTelegramLink(slug: string): Promise<CoManagerLinkTokenResult> {
+export async function startCoManagerTelegramLink(slug: string): Promise<CoManagerTelegramLinkResult> {
     try {
         parseSlug(slug);
-        return { success: true, token: await generateCoManagerLinkToken(slug) };
+        const token = await generateCoManagerLinkToken(slug);
+        const { getBotUsername } = await import("@/features/telegram");
+        const bot = (await getBotUsername(getServerConfig().telegram.token)) || "TabletopSchedulerBot";
+        return { success: true, link: `https://t.me/${bot}?start=${CO_MANAGER_LINK_PREFIX}${token}` };
     } catch (e) {
         return toActionError(e, "Could not start linking. Please try again.");
     }

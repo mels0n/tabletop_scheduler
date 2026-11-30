@@ -132,6 +132,7 @@ export default function MagicLinksPage() {
                         <li>Click the small link: <strong>&quot;Lost Manager Link?&quot;</strong>.</li>
                         <li>Choose Telegram or Discord and enter your Telegram handle or Discord username.</li>
                         <li>If it matches the manager account linked to this event, the bot sends a login link to that account&apos;s DMs. Typing a handle never links anything by itself: this works only if you linked your Telegram or Discord account as the manager beforehand.</li>
+                        <li>Co-managers recover through the same form: if you are a co-manager and linked your own Telegram or Discord from the Managers card, type that handle and the login link goes to your DMs.</li>
                     </ol>
 
                     <div className="bg-surface border-l-2 border-gold p-4 rounded-none mt-8 not-prose">

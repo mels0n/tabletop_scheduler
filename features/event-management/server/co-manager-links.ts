@@ -3,6 +3,7 @@ import "server-only";
 import prisma from "@/shared/lib/prisma";
 import Logger from "@/shared/lib/logger";
 import { normalizeHandle } from "@/shared/lib/handle";
+import { isUniqueViolation } from "@/shared/errors";
 import { resolveEventAccess } from "@/features/auth/server/verify";
 
 /**
@@ -36,14 +37,22 @@ export async function linkCoManagerDiscord(slug: string, user: { id: string; use
         return false;
     }
 
-    const { count } = await prisma.eventCoManager.updateMany({
-        where: { id: access.coManagerId, eventId: event.id },
-        data: {
-            discordId: user.id,
-            // Discord usernames are case-sensitive and arrive '@'-less via OAuth; keep case.
-            discordUsername: normalizeHandle(user.username, { lowercase: false }),
-        },
-    });
+    let count: number;
+    try {
+        ({ count } = await prisma.eventCoManager.updateMany({
+            where: { id: access.coManagerId, eventId: event.id },
+            data: {
+                discordId: user.id,
+                // Discord usernames are case-sensitive and arrive '@'-less via OAuth; keep case.
+                discordUsername: normalizeHandle(user.username, { lowercase: false }),
+            },
+        }));
+    } catch (e) {
+        // Lost a race with another co-manager linking the same account: same result as `taken`.
+        if (!isUniqueViolation(e)) throw e;
+        log.warn("Refused Discord link: account already linked to another co-manager", { slug });
+        return false;
+    }
     if (count !== 1) return false;
     log.info("Co-manager linked Discord account", { slug });
     return true;

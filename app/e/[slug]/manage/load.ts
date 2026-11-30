@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import prisma from "@/shared/lib/prisma";
 import { resolveEventAccess } from "@/features/auth";
-import { coManagerSelect, toCoManagerDto, type CoManagerDto } from "@/features/event-management";
+import { coManagerSelect, toCoManagerDtos, type CoManagerDto } from "@/features/event-management";
 import { getBotUsername } from "@/features/telegram";
 import { getServerConfig } from "@/shared/config/server";
 
@@ -106,7 +106,7 @@ export async function loadManagePage(slug: string): Promise<ManagePageData> {
         isAdmin: true,
         event,
         botUsername: botName || 'TabletopSchedulerBot',
-        coManagers: (coManagerRows ?? []).map(toCoManagerDto),
+        coManagers: toCoManagerDtos(coManagerRows ?? [], access),
         viewerRole: access.role,
         viewerCoManagerId: access.role === "co-manager" ? access.coManagerId : null,
     };

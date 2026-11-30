@@ -121,4 +121,23 @@ describe('GET /api/event/[slug]/auth with a co-manager token', () => {
         expect(res.headers.get('location')).toBe('http://selfhost.lan:3000/e/abc?error=invalid_token');
         expect(store.set).not.toHaveBeenCalled();
     });
+
+    it("does not overwrite the owner's admin cookie with a co-manager token", async () => {
+        const req = new NextRequest(`http://selfhost.lan:3000/api/event/abc/auth?token=${CO_RAW}`, {
+            headers: { cookie: `tabletop_admin_abc=${RAW}` },
+        });
+        const res = await GET(req, { params: Promise.resolve({ slug: 'abc' }) });
+        expect(res.headers.get('location')).toBe('http://selfhost.lan:3000/e/abc/manage?notice=already-owner');
+        expect(store.set).not.toHaveBeenCalled();
+        expect(cm.update).not.toHaveBeenCalled();
+    });
+
+    it('still replaces a stale or foreign admin cookie with the co-manager token', async () => {
+        const req = new NextRequest(`http://selfhost.lan:3000/api/event/abc/auth?token=${CO_RAW}`, {
+            headers: { cookie: 'tabletop_admin_abc=not-the-owner' },
+        });
+        const res = await GET(req, { params: Promise.resolve({ slug: 'abc' }) });
+        expect(res.headers.get('location')).toBe('http://selfhost.lan:3000/e/abc/manage');
+        expect(store.set.mock.calls[0][1]).toBe(CO_RAW);
+    });
 });

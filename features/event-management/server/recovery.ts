@@ -147,6 +147,10 @@ async function deliverManagerLink(
  * manager's DMs. `platform` is the tab the user picked: only that platform's handle is
  * matched and only that platform is DMed. Omitted (a page loaded before this argument
  * existed), any platform whose handle matches is DMed.
+ *
+ * The two refusals that mean "no manager of this event matched" (no manager linked, handle
+ * differs) carry `code: "NO_MATCH"`, so callers that try a second identity source branch on it,
+ * never on the message text.
  */
 export async function recoverManagerLink(slug: string, handle: string, platform?: LoginPlatform): Promise<ManagerLinkResult> {
     if (!recoverArgs.safeParse({ slug, handle, platform }).success) {
@@ -176,12 +180,12 @@ export async function recoverManagerLink(slug: string, handle: string, platform?
     }
 
     if (!event || !ownerLinked) {
-        return { error: "No manager linked to this event." };
+        return { error: "No manager linked to this event.", code: "NO_MATCH" };
     }
 
     if (matched.length === 0) {
         log.warn("Manager recovery failed: Handle mismatch", { slug });
-        return { error: "Handle does not match our records." };
+        return { error: "Handle does not match our records.", code: "NO_MATCH" };
     }
 
     if (!event.managerChatId && !event.managerDiscordId) {

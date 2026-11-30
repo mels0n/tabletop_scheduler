@@ -177,11 +177,16 @@ model EventCoManager {
   lastUsedAt      DateTime? // Best-effort: stamped when the admin link is opened
   linkToken        String?   @unique // SHA-256 hash of the short-lived token that links this co-manager's Telegram (single use)
   linkTokenExpires DateTime?
-  recoverySentAt   DateTime? // Last time a recovery link was DMed to this co-manager (60 s cooldown)
+  addedById       String?   // The co-manager who added this one; null = added by the original manager
+  addedBy         EventCoManager?  @relation("CoManagerAddedBy", fields: [addedById], references: [id], onDelete: Cascade)
+  added           EventCoManager[] @relation("CoManagerAddedBy")
 
+  @@unique([eventId, chatId])
+  @@unique([eventId, discordId])
   @@index([eventId])
   @@index([chatId])
   @@index([discordId])
+  @@index([addedById])
 }
 
 // Temporary tokens for global "My Events" login

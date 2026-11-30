@@ -17,6 +17,7 @@ vi.mock('@/features/telegram/lib/telegram-client', () => ({
     sendTelegramMessage: vi.fn(async () => 1),
     sendTelegramMessageResult: vi.fn(async () => ({ ok: true, value: 1 })),
     pinChatMessage: vi.fn(),
+    getBotUsername: vi.fn(async () => 'TestBot'),
 }));
 
 import { GET as magicLink } from '@/app/api/event/[slug]/auth/route';
@@ -55,6 +56,8 @@ function setRequestContext(adminToken?: Record<string, string>) {
 }
 
 const tokenOf = (link: string) => new URL(link).searchParams.get('token')!;
+/** The raw token inside a `t.me/<bot>?start=cml_<token>` deep link. */
+const startTokenOf = (link: string) => link.split('start=cml_')[1];
 
 describe.skipIf(!generatedClientIsSqlite())('co-managers (SQLite integration)', () => {
     let db: SqliteTestDb;
@@ -110,7 +113,7 @@ describe.skipIf(!generatedClientIsSqlite())('co-managers (SQLite integration)', 
 
         // Removing them (as the owner) revokes the link at once.
         setRequestContext({ tabletop_admin_evt: ownerToken });
-        expect(await removeCoManager('evt', stored[0].id)).toEqual({ success: true, removedSelf: false });
+        expect(await removeCoManager('evt', stored[0].id)).toEqual({ success: true, removedSelf: false, removedCount: 1 });
         setRequestContext({ tabletop_admin_evt: coToken });
         expect(await resolveEventAccess('evt')).toBe(false);
     });
@@ -147,7 +150,7 @@ describe.skipIf(!generatedClientIsSqlite())('co-managers (SQLite integration)', 
         if (!added.success) throw new Error(added.error);
         const store = setRequestContext({ tabletop_admin_evt: tokenOf(added.link) });
 
-        expect(await removeCoManager('evt', added.coManager.id)).toEqual({ success: true, removedSelf: true });
+        expect(await removeCoManager('evt', added.coManager.id)).toEqual({ success: true, removedSelf: true, removedCount: 1 });
         expect(store.delete).toHaveBeenCalledWith('tabletop_admin_evt');
         expect(await db.prisma.eventCoManager.count()).toBe(0);
     });
@@ -185,9 +188,9 @@ describe.skipIf(!generatedClientIsSqlite())('co-managers (SQLite integration)', 
             setRequestContext({ tabletop_admin_evt: coToken });
             const started = await startCoManagerTelegramLink('evt');
             if (!started.success) throw new Error(started.error);
-            expect((await db.prisma.eventCoManager.findUniqueOrThrow({ where: { id: coId } })).linkToken).toBe(hashToken(started.token));
+            expect((await db.prisma.eventCoManager.findUniqueOrThrow({ where: { id: coId } })).linkToken).toBe(hashToken(startTokenOf(started.link)));
 
-            await botStart(started.token);
+            await botStart(startTokenOf(started.link));
 
             const linked = await db.prisma.eventCoManager.findUniqueOrThrow({ where: { id: coId } });
             expect(linked).toMatchObject({ chatId: '4242', telegramHandle: 'sam_gm', linkToken: null, linkTokenExpires: null });
@@ -197,7 +200,7 @@ describe.skipIf(!generatedClientIsSqlite())('co-managers (SQLite integration)', 
 
             // Reuse: the token is gone, nothing changes, the bot says so.
             vi.mocked(sendTelegramMessage).mockClear();
-            await botStart(started.token, 9999, 'mallory');
+            await botStart(startTokenOf(started.link), 9999, 'mallory');
             expect((await db.prisma.eventCoManager.findUniqueOrThrow({ where: { id: coId } })).chatId).toBe('4242');
             expect(vi.mocked(sendTelegramMessage).mock.calls[0][1]).toContain('Invalid Link');
         });
@@ -208,7 +211,7 @@ describe.skipIf(!generatedClientIsSqlite())('co-managers (SQLite integration)', 
             if (!started.success) throw new Error(started.error);
             await db.prisma.eventCoManager.update({ where: { id: coId }, data: { linkTokenExpires: new Date(Date.now() - 1000) } });
 
-            await botStart(started.token);
+            await botStart(startTokenOf(started.link));
 
             expect((await db.prisma.eventCoManager.findUniqueOrThrow({ where: { id: coId } })).chatId).toBeNull();
         });
@@ -245,7 +248,7 @@ describe.skipIf(!generatedClientIsSqlite())('co-managers (SQLite integration)', 
             setRequestContext({ tabletop_admin_evt: coToken });
             const first = await startCoManagerTelegramLink('evt');
             if (!first.success) throw new Error(first.error);
-            await botStart(first.token);
+            await botStart(startTokenOf(first.link));
             expect((await db.prisma.eventCoManager.findUniqueOrThrow({ where: { id: coId } })).chatId).toBe('4242');
             const pending = await startCoManagerTelegramLink('evt');
             if (!pending.success) throw new Error(pending.error);
@@ -277,7 +280,7 @@ describe.skipIf(!generatedClientIsSqlite())('co-managers (SQLite integration)', 
             expect(await resolveEventAccess('evt')).toBe(false);
 
             // The pending token can no longer be redeemed, and links nothing.
-            await botStart(pending.token, 9999, 'mallory');
+            await botStart(startTokenOf(pending.link), 9999, 'mallory');
             expect((await db.prisma.eventCoManager.findUniqueOrThrow({ where: { id: coId } })).chatId).toBeNull();
 
             // The old link is dead, the new one works.
@@ -350,6 +353,122 @@ describe.skipIf(!generatedClientIsSqlite())('co-managers (SQLite integration)', 
                 { telegramChatId: '1', discordUserId: null },
                 { telegramChatId: null, discordUserId: 'd-sam' },
             ]);
+        });
+    });
+
+    describe('tracking and revocation', () => {
+        /** Adds a co-manager as the holder of `asToken` (the owner token when omitted). Returns id and raw token. */
+        async function addAs(name: string, asToken: string = ownerToken) {
+            setRequestContext({ tabletop_admin_evt: asToken });
+            const res = await addCoManager('evt', name);
+            if (!res.success) throw new Error(res.error);
+            return { id: res.coManager.id, token: tokenOf(res.link) };
+        }
+        const exists = async (id: string) => (await db.prisma.eventCoManager.findUnique({ where: { id } })) !== null;
+
+        it('records who added each co-manager', async () => {
+            const a = await addAs('Ann');
+            const b = await addAs('Bo', a.token);
+            const rows = await db.prisma.eventCoManager.findMany({ select: { id: true, addedById: true } });
+            expect(rows.find((r) => r.id === a.id)!.addedById).toBeNull();
+            expect(rows.find((r) => r.id === b.id)!.addedById).toBe(a.id);
+        });
+
+        it('removing a co-manager removes everyone they added, recursively, and nobody else', async () => {
+            const a = await addAs('Ann');
+            const b = await addAs('Bo', a.token);
+            const c = await addAs('Cy', b.token);
+            const d = await addAs('Di');
+
+            setRequestContext({ tabletop_admin_evt: ownerToken });
+            expect(await removeCoManager('evt', a.id)).toEqual({ success: true, removedSelf: false, removedCount: 3 });
+
+            expect(await exists(a.id)).toBe(false);
+            expect(await exists(b.id)).toBe(false);
+            expect(await exists(c.id)).toBe(false);
+            expect(await exists(d.id)).toBe(true);
+
+            // Their links stop working at once.
+            setRequestContext({ tabletop_admin_evt: c.token });
+            expect(await resolveEventAccess('evt')).toBe(false);
+            setRequestContext({ tabletop_admin_evt: d.token });
+            expect(await resolveEventAccess('evt')).toEqual({ role: 'co-manager', coManagerId: d.id });
+        });
+
+        it('a co-manager removing their adder removes themselves and loses the cookie', async () => {
+            const a = await addAs('Ann');
+            const b = await addAs('Bo', a.token);
+            const store = setRequestContext({ tabletop_admin_evt: b.token });
+
+            expect(await removeCoManager('evt', a.id)).toEqual({ success: true, removedSelf: true, removedCount: 2 });
+            expect(store.delete).toHaveBeenCalledWith('tabletop_admin_evt');
+            expect(await db.prisma.eventCoManager.count()).toBe(0);
+        });
+
+        it('the database cascades the self-relation too (foreign keys are enforced on SQLite)', async () => {
+            const a = await addAs('Ann');
+            const b = await addAs('Bo', a.token);
+            await db.prisma.eventCoManager.delete({ where: { id: a.id } });
+            expect(await exists(b.id)).toBe(false);
+        });
+
+        it('reissue is denied for a sibling, allowed for the owner, the holder and an ancestor', async () => {
+            const a = await addAs('Ann');
+            const b = await addAs('Bo', a.token);
+            const sib = await addAs('Sib');
+
+            setRequestContext({ tabletop_admin_evt: sib.token });
+            expect(await reissueCoManagerLink('evt', b.id)).toMatchObject({ code: 'forbidden' });
+            expect(await reissueCoManagerLink('evt', a.id)).toMatchObject({ code: 'forbidden' });
+            // The target's link is untouched by the refused attempts.
+            setRequestContext({ tabletop_admin_evt: b.token });
+            expect(await resolveEventAccess('evt')).toEqual({ role: 'co-manager', coManagerId: b.id });
+
+            setRequestContext({ tabletop_admin_evt: a.token });
+            expect(await reissueCoManagerLink('evt', b.id)).toMatchObject({ success: true });
+            setRequestContext({ tabletop_admin_evt: ownerToken });
+            expect(await reissueCoManagerLink('evt', b.id)).toMatchObject({ success: true });
+        });
+
+        it('self reissue sets the new token as the admin cookie so the caller keeps access', async () => {
+            const a = await addAs('Ann');
+            const store = setRequestContext({ tabletop_admin_evt: a.token });
+            const res = await reissueCoManagerLink('evt', a.id);
+            if (!res.success) throw new Error(res.error);
+
+            expect(res.reissuedSelf).toBe(true);
+            expect(store.set).toHaveBeenCalledWith('tabletop_admin_evt', tokenOf(res.link), expect.any(Object));
+            setRequestContext({ tabletop_admin_evt: tokenOf(res.link) });
+            expect(await resolveEventAccess('evt')).toEqual({ role: 'co-manager', coManagerId: a.id });
+        });
+
+        it('a linked identity cookie is refused on another event and after removal', async () => {
+            const a = await addAs('Ann');
+            await db.prisma.eventCoManager.update({ where: { id: a.id }, data: { chatId: '4242', telegramHandle: 'ann' } });
+            const identityCookie = { tabletop_user_chat_id: signIdentity('telegram', '4242') };
+
+            setRequestContext(identityCookie);
+            expect(await resolveEventAccess('evt')).toEqual({ role: 'co-manager', coManagerId: a.id });
+            expect(await resolveEventAccess('other')).toBe(false);
+
+            setRequestContext({ tabletop_admin_evt: ownerToken });
+            await removeCoManager('evt', a.id);
+            setRequestContext(identityCookie);
+            expect(await resolveEventAccess('evt')).toBe(false);
+        });
+
+        it('one account links to at most one co-manager per event (unique index)', async () => {
+            const a = await addAs('Ann');
+            const b = await addAs('Bo');
+            const user = { id: '555555555555555555', username: 'Sam' };
+
+            setRequestContext({ tabletop_admin_evt: a.token });
+            expect(await linkCoManagerDiscord('evt', user)).toBe(true);
+            setRequestContext({ tabletop_admin_evt: b.token });
+            expect(await linkCoManagerDiscord('evt', user)).toBe(false);
+            await expect(
+                db.prisma.eventCoManager.update({ where: { id: b.id }, data: { discordId: user.id } }),
+            ).rejects.toMatchObject({ code: 'P2002' });
         });
     });
 

@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import prisma from '@/shared/lib/prisma';
 import { hashToken } from '@/shared/lib/token';
 import { resolveEventAccess } from '@/features/auth/server/verify';
+import { setAdminCookie } from '@/features/auth/server/actions';
 import { MAX_CO_MANAGERS } from '../model/co-managers';
 import {
     addCoManager,
@@ -15,6 +16,8 @@ import {
 vi.mock('@/shared/lib/prisma');
 vi.mock('@/shared/lib/url', () => ({ getBaseUrl: vi.fn(() => 'https://tt.example') }));
 vi.mock('@/features/auth/server/verify', () => ({ resolveEventAccess: vi.fn() }));
+vi.mock('@/features/auth/server/actions', () => ({ setAdminCookie: vi.fn() }));
+vi.mock('@/features/telegram', () => ({ getBotUsername: vi.fn(async () => 'TestBot') }));
 
 const mockPrisma = prisma as unknown as {
     event: { findUnique: ReturnType<typeof vi.fn> };
@@ -22,6 +25,7 @@ const mockPrisma = prisma as unknown as {
         count: ReturnType<typeof vi.fn>;
         create: ReturnType<typeof vi.fn>;
         findFirst: ReturnType<typeof vi.fn>;
+        findMany: ReturnType<typeof vi.fn>;
         updateMany: ReturnType<typeof vi.fn>;
         deleteMany: ReturnType<typeof vi.fn>;
     };
@@ -31,8 +35,15 @@ const access = vi.mocked(resolveEventAccess);
 
 const CREATED = new Date('2026-11-01T00:00:00Z');
 const row = (over: Record<string, unknown> = {}) => ({
-    id: 'cm1', name: 'Sam', chatId: null, discordId: null, createdAt: CREATED, lastUsedAt: null, ...over,
+    id: 'cm1', name: 'Sam', chatId: null, discordId: null, createdAt: CREATED, lastUsedAt: null, addedById: null, ...over,
 });
+/** The id/addedById tree the actions load: cm1 (by owner) -> cm2 -> cm3, cm4 (by owner, unrelated). */
+const TREE = [
+    { id: 'cm1', addedById: null },
+    { id: 'cm2', addedById: 'cm1' },
+    { id: 'cm3', addedById: 'cm2' },
+    { id: 'cm4', addedById: null },
+];
 
 beforeEach(() => {
     vi.resetAllMocks();
@@ -43,6 +54,7 @@ beforeEach(() => {
     cm.updateMany.mockResolvedValue({ count: 1 });
     cm.deleteMany.mockResolvedValue({ count: 1 });
     cm.findFirst.mockResolvedValue(row());
+    cm.findMany.mockResolvedValue(TREE);
 });
 
 describe('addCoManager', () => {
@@ -62,9 +74,15 @@ describe('addCoManager', () => {
         expect(JSON.stringify(cm.create.mock.calls)).not.toContain(token);
     });
 
-    it('lets a co-manager add another', async () => {
+    it('records the owner as adder with a null addedById', async () => {
+        await addCoManager('evt', 'Sam');
+        expect(cm.create.mock.calls[0][0].data.addedById).toBeNull();
+    });
+
+    it('lets a co-manager add another and records who added them', async () => {
         access.mockResolvedValue({ role: 'co-manager', coManagerId: 'cm9' });
         expect(await addCoManager('evt', 'Kim')).toMatchObject({ success: true });
+        expect(cm.create.mock.calls[0][0].data.addedById).toBe('cm9');
     });
 
     it('rejects a caller who is not a manager', async () => {
@@ -140,8 +158,8 @@ describe('reissueCoManagerLink', () => {
     });
 
     it('rejects an id that belongs to another event', async () => {
-        cm.updateMany.mockResolvedValue({ count: 0 });
         expect(await reissueCoManagerLink('evt', 'otherEventCm')).toMatchObject({ code: 'not_found' });
+        expect(cm.updateMany).not.toHaveBeenCalled();
     });
 
     it('rejects a caller who is not a manager and a malformed id', async () => {
@@ -149,6 +167,41 @@ describe('reissueCoManagerLink', () => {
         expect(await reissueCoManagerLink('evt', 'cm1')).toMatchObject({ code: 'forbidden' });
         expect(cm.updateMany).not.toHaveBeenCalled();
         expect(await reissueCoManagerLink('evt', '../x')).toMatchObject({ code: 'validation' });
+    });
+
+    it('denies a sibling co-manager and a person the target added over', async () => {
+        access.mockResolvedValue({ role: 'co-manager', coManagerId: 'cm4' });
+        expect(await reissueCoManagerLink('evt', 'cm2')).toMatchObject({ code: 'forbidden' });
+        access.mockResolvedValue({ role: 'co-manager', coManagerId: 'cm2' });
+        expect(await reissueCoManagerLink('evt', 'cm1')).toMatchObject({ code: 'forbidden' });
+        expect(cm.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('allows the owner, the holder, a direct adder and a transitive ancestor', async () => {
+        access.mockResolvedValue({ role: 'owner' });
+        expect(await reissueCoManagerLink('evt', 'cm3')).toMatchObject({ success: true });
+        access.mockResolvedValue({ role: 'co-manager', coManagerId: 'cm3' });
+        expect(await reissueCoManagerLink('evt', 'cm3')).toMatchObject({ success: true });
+        access.mockResolvedValue({ role: 'co-manager', coManagerId: 'cm2' });
+        expect(await reissueCoManagerLink('evt', 'cm3')).toMatchObject({ success: true });
+        access.mockResolvedValue({ role: 'co-manager', coManagerId: 'cm1' });
+        expect(await reissueCoManagerLink('evt', 'cm3')).toMatchObject({ success: true });
+    });
+
+    it('sets the new token as the admin cookie when the caller reissues their own row', async () => {
+        access.mockResolvedValue({ role: 'co-manager', coManagerId: 'cm2' });
+        const res = await reissueCoManagerLink('evt', 'cm2');
+        if (!res.success) throw new Error('expected success');
+        const token = new URL(res.link).searchParams.get('token')!;
+        expect(res.reissuedSelf).toBe(true);
+        expect(setAdminCookie).toHaveBeenCalledWith('evt', token);
+    });
+
+    it('leaves the caller cookie alone when someone else is reissued', async () => {
+        access.mockResolvedValue({ role: 'co-manager', coManagerId: 'cm1' });
+        const res = await reissueCoManagerLink('evt', 'cm2');
+        expect(res).toMatchObject({ success: true, reissuedSelf: false });
+        expect(setAdminCookie).not.toHaveBeenCalled();
     });
 });
 
@@ -159,33 +212,47 @@ describe('removeCoManager', () => {
     });
 
     it('lets the owner remove a co-manager, scoped to the event, and keeps cookies alone', async () => {
-        expect(await removeCoManager('evt', 'cm1')).toEqual({ success: true, removedSelf: false });
-        expect(cm.deleteMany).toHaveBeenCalledWith({ where: { id: 'cm1', eventId: 42 } });
+        expect(await removeCoManager('evt', 'cm4')).toEqual({ success: true, removedSelf: false, removedCount: 1 });
+        expect(cm.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['cm4'] }, eventId: 42 } });
         expect(cookieStore.delete).not.toHaveBeenCalled();
+    });
+
+    it('removes everyone the target added, directly or through others', async () => {
+        cm.deleteMany.mockResolvedValue({ count: 3 });
+        expect(await removeCoManager('evt', 'cm1')).toEqual({ success: true, removedSelf: false, removedCount: 3 });
+        const ids = cm.deleteMany.mock.calls[0][0].where.id.in as string[];
+        expect([...ids].sort()).toEqual(['cm1', 'cm2', 'cm3']);
+        expect(ids).not.toContain('cm4');
     });
 
     it('lets a co-manager remove another co-manager', async () => {
         access.mockResolvedValue({ role: 'co-manager', coManagerId: 'cm9' });
-        expect(await removeCoManager('evt', 'cm1')).toEqual({ success: true, removedSelf: false });
+        expect(await removeCoManager('evt', 'cm4')).toMatchObject({ success: true, removedSelf: false });
         expect(cookieStore.delete).not.toHaveBeenCalled();
     });
 
     it('lets a co-manager remove themselves and clears their admin cookie', async () => {
-        access.mockResolvedValue({ role: 'co-manager', coManagerId: 'cm1' });
-        expect(await removeCoManager('evt', 'cm1')).toEqual({ success: true, removedSelf: true });
+        access.mockResolvedValue({ role: 'co-manager', coManagerId: 'cm4' });
+        expect(await removeCoManager('evt', 'cm4')).toMatchObject({ success: true, removedSelf: true });
+        expect(cookieStore.delete).toHaveBeenCalledWith('tabletop_admin_evt');
+    });
+
+    it('clears the cookie of a caller who is removed as a descendant of the target', async () => {
+        access.mockResolvedValue({ role: 'co-manager', coManagerId: 'cm3' });
+        cm.deleteMany.mockResolvedValue({ count: 3 });
+        expect(await removeCoManager('evt', 'cm1')).toMatchObject({ success: true, removedSelf: true });
         expect(cookieStore.delete).toHaveBeenCalledWith('tabletop_admin_evt');
     });
 
     it('rejects an id from another event (nothing deleted for it)', async () => {
-        cm.deleteMany.mockResolvedValue({ count: 0 });
         expect(await removeCoManager('evt', 'otherEventCm')).toMatchObject({ code: 'not_found' });
+        expect(cm.deleteMany).not.toHaveBeenCalled();
         expect(cookieStore.delete).not.toHaveBeenCalled();
     });
 
     it('cannot remove the owner: the owner has no co-manager row, so no id matches', async () => {
-        cm.deleteMany.mockResolvedValue({ count: 0 });
         expect(await removeCoManager('evt', 'owner')).toMatchObject({ code: 'not_found' });
-        expect(mockPrisma.event.findUnique).toHaveBeenCalledTimes(1);
+        expect(cm.deleteMany).not.toHaveBeenCalled();
     });
 
     it('rejects a caller who is not a manager', async () => {
@@ -200,19 +267,21 @@ describe('startCoManagerTelegramLink', () => {
         access.mockResolvedValue({ role: 'co-manager', coManagerId: 'cm1' });
     });
 
-    it('mints a single-use short-lived token on the own row of the caller and returns it raw once', async () => {
+    it('mints a 15 minute token on the own row of the caller and returns the full bot deep link once', async () => {
         const before = Date.now();
         const res = await startCoManagerTelegramLink('evt');
 
         if (!res.success) throw new Error('expected success');
-        expect(res.token).toMatch(/^[0-9A-Za-z]{22}$/);
+        const token = res.link.replace('https://t.me/TestBot?start=cml_', '');
+        expect(res.link.startsWith('https://t.me/TestBot?start=cml_')).toBe(true);
+        expect(token).toMatch(/^[0-9A-Za-z]{22}$/);
         const call = cm.updateMany.mock.calls[0][0];
         expect(call.where).toEqual({ id: 'cm1', event: { slug: 'evt' } });
-        expect(call.data.linkToken).toBe(hashToken(res.token));
+        expect(call.data.linkToken).toBe(hashToken(token));
         const ttl = call.data.linkTokenExpires.getTime() - before;
         expect(ttl).toBeGreaterThan(14 * 60 * 1000);
         expect(ttl).toBeLessThanOrEqual(15 * 60 * 1000 + 1000);
-        expect(JSON.stringify(cm.updateMany.mock.calls)).not.toContain(res.token);
+        expect(JSON.stringify(cm.updateMany.mock.calls)).not.toContain(token);
     });
 
     it('never writes the event, so the owner Telegram fields stay untouched', async () => {

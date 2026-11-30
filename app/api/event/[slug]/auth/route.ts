@@ -17,7 +17,9 @@ const log = Logger.get("AuthRoute");
  *    redirects to `/manage`. It never sets a global identity cookie: the event's stored
  *    manager IDs say nothing about who holds this token.
  *    A co-manager's own link token (an `EventCoManager` row of this event, matched by hash) is
- *    accepted the same way, after the owner check, and stamps that row's `lastUsedAt`.
+ *    accepted the same way, after the owner check, and stamps that row's `lastUsedAt`. If the
+ *    browser already holds the owner's admin cookie it is NOT overwritten: the redirect goes to
+ *    `/manage?notice=already-owner` instead.
  * 4. On Failure: Redirects to the public event page with an error query param.
  *
  * Redirects are built from the request's own origin, so a self-host without
@@ -59,6 +61,13 @@ export async function GET(request: NextRequest, props: { params: Promise<{ slug:
             if (!coManager) {
                 log.warn("Invalid Magic Link attempt", { slug });
                 return redirectTo(`${eventPath}?error=invalid_token`);
+            }
+            // A browser already holding the owner's admin cookie keeps it: overwriting it with a
+            // co-manager token would silently downgrade the original manager.
+            const existing = request.cookies.get(`tabletop_admin_${slug}`)?.value;
+            if (existing && isAdminToken(existing, event.adminToken)) {
+                log.info("Co-manager link opened by the owner's browser; cookie kept", { slug });
+                return redirectTo(`${eventPath}/manage?notice=already-owner`);
             }
             // Best effort: a failed stamp never blocks the login.
             await prisma.eventCoManager

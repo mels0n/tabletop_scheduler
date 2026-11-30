@@ -175,7 +175,11 @@ export async function GET(req: Request) {
         // that path never touches the owner's fields, and the owner path never runs for it.
         if (intent === "co-manager-link") {
             const slug = manageSlugFrom(returnTo);
-            if (slug && isDiscordSnowflake(user.id)) await linkCoManagerDiscord(slug, user);
+            const linked = !!slug && isDiscordSnowflake(user.id) && (await linkCoManagerDiscord(slug, user));
+            if (!linked) {
+                log.warn("Co-manager Discord link failed", { slug: slug ?? undefined });
+                return redirectTo(returnTo, baseUrl, { error: "discord_link_failed" });
+            }
         } else {
             await linkManagerIfAdmin(returnTo, user);
         }

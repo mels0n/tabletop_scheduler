@@ -85,9 +85,9 @@ async function recoverAsCoManager(eventId: number, slug: string, username: strin
     if (!linkedCoManagers) return null;
 
     const res = await recoverManagerLink(slug, username, "discord");
-    // Without a co-manager match, the shared path answers with one of its two generic refusals.
-    const noMatch = !res.success && (res.error === "No manager linked to this event." || res.error === "Handle does not match our records.");
-    return noMatch ? null : res;
+    // Without a co-manager match, the shared path answers with one of its two generic refusals,
+    // both marked `code: "NO_MATCH"`.
+    return !res.success && res.code === "NO_MATCH" ? null : res;
 }
 
 type ActionFailure = { success?: undefined; error: string; code?: string };

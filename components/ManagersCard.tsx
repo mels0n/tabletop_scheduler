@@ -23,14 +23,10 @@ interface ManagersCardProps {
     viewerCoManagerId: string | null;
     /** Most co-managers an event can have (`MAX_CO_MANAGERS`); the add form is hidden at the cap. */
     maxCoManagers: number;
-    /** The bot's Telegram username, for the "Link Telegram" deep link. */
-    botUsername: string;
     /** Discord OAuth is configured; without it the "Link Discord" button is hidden. */
     discordOAuthEnabled: boolean;
 }
 
-/** Deep-link prefix the bot redeems to link a co-manager's Telegram (kept in step with the bot handler). */
-const TELEGRAM_LINK_PREFIX = "cml_";
 /** How long the card refreshes after "Link Telegram" while waiting for the bot to confirm. */
 const LINK_POLL_MS = 3000;
 const LINK_POLL_MAX_MS = 3 * 60 * 1000;
@@ -54,7 +50,6 @@ export function ManagersCard({
     viewerRole,
     viewerCoManagerId,
     maxCoManagers,
-    botUsername,
     discordOAuthEnabled,
 }: ManagersCardProps) {
     const router = useRouter();
@@ -112,7 +107,11 @@ export function ManagersCard({
     };
 
     const handleReissue = async (cm: CoManagerDto) => {
-        if (!confirm(`Reissue the link for ${cm.name}? Their current link stops working right away, and their linked Telegram and Discord are disconnected too.`)) return;
+        const isSelf = cm.id === viewerCoManagerId;
+        const prompt = isSelf
+            ? "Reissue your own link? Your current link stops working right away, and your linked Telegram and Discord are disconnected. This browser keeps access with the new link."
+            : `Reissue the link for ${cm.name}? Their current link stops working right away, and their linked Telegram and Discord are disconnected too.`;
+        if (!confirm(prompt)) return;
         setError("");
         setBusyId(cm.id);
         try {
@@ -132,9 +131,13 @@ export function ManagersCard({
 
     const handleRemove = async (cm: CoManagerDto) => {
         const isSelf = cm.id === viewerCoManagerId;
+        const alsoRemoves =
+            cm.addedCount > 0
+                ? ` This also removes the ${cm.addedCount} ${cm.addedCount === 1 ? "person" : "people"} ${isSelf ? "you" : "they"} added.`
+                : "";
         const prompt = isSelf
-            ? "Remove yourself as a co-manager? You will lose access to this page."
-            : `Remove ${cm.name} as a co-manager? Their link stops working right away.`;
+            ? `Remove yourself as a co-manager? You will lose access to this page.${alsoRemoves}`
+            : `Remove ${cm.name} as a co-manager? Their link stops working right away.${alsoRemoves}`;
         if (!confirm(prompt)) return;
         setError("");
         setBusyId(cm.id);
@@ -161,7 +164,7 @@ export function ManagersCard({
         try {
             const res = await startCoManagerTelegramLink(slug);
             if (res.success) {
-                window.open(`https://t.me/${botUsername}?start=${TELEGRAM_LINK_PREFIX}${res.token}`, "_blank");
+                window.open(res.link, "_blank");
                 setWaitingForTelegram(true);
             } else {
                 setError(res.error);
@@ -234,6 +237,8 @@ export function ManagersCard({
                                 </span>
                             </div>
                             <p className="text-xs text-mist">
+                                {cm.addedByViewer ? "Added by you" : `Added by ${cm.addedByName ?? "the original manager"}`}
+                                {" · "}
                                 {cm.lastUsedAt ? (
                                     <>Link last opened <ClientDate date={cm.lastUsedAt} formatStr="PP" /></>
                                 ) : (
@@ -267,9 +272,11 @@ export function ManagersCard({
                                 </div>
                             )}
                             <div className="flex gap-2">
-                                <button type="button" onClick={() => handleReissue(cm)} disabled={busy} className={buttonClass}>
-                                    {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : "Reissue link"}
-                                </button>
+                                {cm.canReissue && (
+                                    <button type="button" onClick={() => handleReissue(cm)} disabled={busy} className={buttonClass}>
+                                        {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : "Reissue link"}
+                                    </button>
+                                )}
                                 <button type="button" onClick={() => handleRemove(cm)} disabled={busy} className={buttonClass}>
                                     Remove
                                 </button>

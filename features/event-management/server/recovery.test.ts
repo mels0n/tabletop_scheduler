@@ -7,7 +7,7 @@ import {
 } from './recovery';
 import prisma from '@/shared/lib/prisma';
 import { sendDirectMessage } from '@/features/notifications';
-import { verifyEventAdmin } from '@/features/auth/server/verify';
+import { verifyEventAdmin, verifyEventOwner } from '@/features/auth/server/verify';
 import { connectCodeFor } from '@/features/telegram/model/connect-code';
 import { hashToken } from '@/shared/lib/token';
 
@@ -17,14 +17,15 @@ vi.mock('@/shared/lib/prisma');
 vi.mock('@/features/auth/server/verify', async () => {
     const { ForbiddenError } = await import('@/shared/errors');
     const verifyEventAdmin = vi.fn();
+    const verifyEventOwner = vi.fn();
     return {
         verifyEventAdmin,
         requireEventAdmin: async (slug: string) => {
             if (!(await verifyEventAdmin(slug))) throw new ForbiddenError();
         },
-        verifyEventOwner: verifyEventAdmin,
+        verifyEventOwner,
         requireEventOwner: async (slug: string) => {
-            if (!(await verifyEventAdmin(slug))) throw new ForbiddenError();
+            if (!(await verifyEventOwner(slug))) throw new ForbiddenError();
         },
     };
 });
@@ -45,6 +46,7 @@ const mockPrisma = prisma as unknown as {
 };
 const mockSend = sendDirectMessage as unknown as ReturnType<typeof vi.fn>;
 const mockAdmin = verifyEventAdmin as unknown as ReturnType<typeof vi.fn>;
+const mockOwner = verifyEventOwner as unknown as ReturnType<typeof vi.fn>;
 
 const skipped = { status: 'skipped', reason: 'not_linked' };
 const sent = { status: 'sent', messageId: '1' };
@@ -82,10 +84,12 @@ describe('manager recovery (platform-neutral, login-token based)', () => {
         mockSend.mockResolvedValue({ telegram: skipped, discord: sent });
         // dmManagerLink is a manage-page button: these cases run as the event admin.
         mockAdmin.mockResolvedValue(true);
+        mockOwner.mockResolvedValue(true);
     });
 
     it('dmManagerLink refuses a caller who is not the event admin, without minting or sending', async () => {
         mockAdmin.mockResolvedValue(false);
+        mockOwner.mockResolvedValue(false);
         mockPrisma.event.findUnique.mockResolvedValue(discordOnlyEvent);
 
         expect(await dmManagerLink('abc', 'discord')).toMatchObject({ code: 'forbidden', error: expect.any(String) });
@@ -279,7 +283,7 @@ describe('manager recovery (platform-neutral, login-token based)', () => {
         mockPrisma.event.findUnique.mockResolvedValue({ ...discordOnlyEvent, managerTelegram: '@steve_tg', managerChatId: '555' });
 
         // The Discord username typed on the Telegram tab does not match.
-        expect(await recoverManagerLink('abc', 'gmsteve', 'telegram')).toEqual({ error: 'Handle does not match our records.' });
+        expect(await recoverManagerLink('abc', 'gmsteve', 'telegram')).toEqual({ error: 'Handle does not match our records.', code: 'NO_MATCH' });
         expect(mockSend).not.toHaveBeenCalled();
     });
 
@@ -405,6 +409,7 @@ describe('admin-only recovery setup actions', () => {
 
     it('startTelegramRecovery refuses a non-admin and writes nothing', async () => {
         mockAdmin.mockResolvedValue(false);
+        mockOwner.mockResolvedValue(false);
 
         expect(await startTelegramRecovery('abc')).toMatchObject({ code: 'forbidden' });
         expect(mockPrisma.event.update).not.toHaveBeenCalled();
@@ -412,6 +417,7 @@ describe('admin-only recovery setup actions', () => {
 
     it('startTelegramRecovery returns a short token for the admin and stores only its hash', async () => {
         mockAdmin.mockResolvedValue(true);
+        mockOwner.mockResolvedValue(true);
 
         const res = await startTelegramRecovery('abc');
 
@@ -486,12 +492,12 @@ describe('recoverManagerLink for a co-manager (ADR 0006)', () => {
 
     it('keeps the existing refusals when no co-manager matches either', async () => {
         mockPrisma.event.findUnique.mockResolvedValue(discordOnlyEvent);
-        expect(await recoverManagerLink('abc', 'mallory', 'discord')).toEqual({ error: 'Handle does not match our records.' });
+        expect(await recoverManagerLink('abc', 'mallory', 'discord')).toEqual({ error: 'Handle does not match our records.', code: 'NO_MATCH' });
 
         mockPrisma.event.findUnique.mockResolvedValue({
             ...discordOnlyEvent, managerDiscordId: null, managerDiscordUsername: null,
         });
-        expect(await recoverManagerLink('abc', 'mallory')).toEqual({ error: 'No manager linked to this event.' });
+        expect(await recoverManagerLink('abc', 'mallory')).toEqual({ error: 'No manager linked to this event.', code: 'NO_MATCH' });
         expect(mockSend).not.toHaveBeenCalled();
     });
 
@@ -514,7 +520,8 @@ describe('recoverManagerLink for a co-manager (ADR 0006)', () => {
     });
 
     it('dmManagerLink stays owner only: a co-manager caller is refused', async () => {
-        mockAdmin.mockResolvedValue(false); // requireEventOwner mock: not the owner
+        mockAdmin.mockResolvedValue(true); // a signed-in co-manager passes the admin check...
+        mockOwner.mockResolvedValue(false); // ...and fails the owner check
         mockPrisma.event.findUnique.mockResolvedValue(discordOnlyEvent);
 
         expect(await dmManagerLink('abc', 'discord')).toMatchObject({ code: 'forbidden' });

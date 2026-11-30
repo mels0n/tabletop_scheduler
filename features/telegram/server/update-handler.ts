@@ -6,6 +6,8 @@ import { escapeHtml } from "@/shared/lib/escape";
 import { normalizeHandle } from "@/shared/lib/handle";
 import { hashToken, newToken } from "@/shared/lib/token";
 import { getBaseUrl } from "@/shared/lib/url";
+import { CO_MANAGER_LINK_PREFIX } from "@/shared/lib/co-manager-link";
+import { isUniqueViolation } from "@/shared/errors";
 import { generateStatusMessage } from "@/shared/lib/status";
 import { sendTelegramMessage, pinChatMessage } from "../lib/telegram-client";
 import type { TelegramUpdate, TelegramUser } from "../model/types";
@@ -72,9 +74,6 @@ const EVENT_LINK = /\/e\/[a-zA-Z0-9]+/;
 const LOGIN_DM_ONLY =
     "🔐 Login links are only sent in a private chat. Open a direct message with me and send <code>/start login</code> there.";
 const SLUG = /^[a-zA-Z0-9]+$/;
-
-/** Deep-link prefix of a co-manager's Telegram link token (`EventCoManager.linkToken`). */
-const CO_MANAGER_LINK_PREFIX = "cml_";
 
 export async function handleTelegramUpdate(update: TelegramUpdate): Promise<void> {
     if (typeof update.update_id === "number" && alreadyProcessed(update.update_id)) {
@@ -327,10 +326,18 @@ async function handleCoManagerLink(
     }
 
     const handle = normalizeHandle(user.username);
-    const { count } = await prisma.eventCoManager.updateMany({
-        where: { id: row.id, linkToken: linkTokenHash, linkTokenExpires: { gt: new Date() } },
-        data: { chatId: telegramId, telegramHandle: handle, linkToken: null, linkTokenExpires: null },
-    });
+    let count: number;
+    try {
+        ({ count } = await prisma.eventCoManager.updateMany({
+            where: { id: row.id, linkToken: linkTokenHash, linkTokenExpires: { gt: new Date() } },
+            data: { chatId: telegramId, telegramHandle: handle, linkToken: null, linkTokenExpires: null },
+        }));
+    } catch (e) {
+        // A concurrent link of the same account to another co-manager: the unique index refuses it.
+        if (!isUniqueViolation(e)) throw e;
+        await sendTelegramMessage(chatId, "⚠️ This Telegram account is already linked to another co-manager of this event.", token);
+        return;
+    }
     if (count !== 1) {
         await sendTelegramMessage(chatId, "⚠️ <b>Invalid Link</b>\n\nThis link is invalid or has already been used.", token);
         return;
