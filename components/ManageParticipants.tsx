@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { ManageParticipant } from "@/features/event-management/model/dto";
 import { promoteParticipantToCoManager } from "@/features/event-management/server/co-managers";
@@ -10,35 +10,29 @@ interface ManageParticipantsProps {
     slug: string;
     participants: ManageParticipant[];
     /** Players who are already co-managers: they get a badge instead of the action. */
-    coManagerParticipantIds?: number[];
+    coManagerParticipantIds: number[];
     /** The event already has the most co-managers it can have: the action is hidden. */
-    coManagersAtCap?: boolean;
+    coManagersAtCap: boolean;
 }
 
 const actionClass =
     "px-2 py-1 text-xs text-parchment-2 hover:bg-surface-2 rounded-control border border-transparent hover:border-line-strong transition-colors disabled:opacity-50";
 
-/** What the one-time link notice says about the player's linked accounts. */
-function carryOverNote(res: { carriedOver: { telegram: boolean; discord: boolean }; skipped: ("telegram" | "discord")[] }): string {
-    const carried = [res.carriedOver.telegram && "Telegram", res.carriedOver.discord && "Discord"].filter(Boolean);
-    const parts: string[] = [];
-    parts.push(
-        carried.length > 0
-            ? `Their verified ${carried.join(" and ")} carried over, so they can also get back in through it.`
-            : "No verified Telegram or Discord was linked to this player, so nothing carried over.",
-    );
-    if (res.skipped.length > 0) {
-        parts.push(`Their ${res.skipped.map((p) => (p === "telegram" ? "Telegram" : "Discord")).join(" and ")} is already linked to another co-manager, so it was left off.`);
-    }
-    return parts.join(" ");
-}
-
-export function ManageParticipants({ slug, participants, coManagerParticipantIds = [], coManagersAtCap = false }: ManageParticipantsProps) {
+export function ManageParticipants({ slug, participants, coManagerParticipantIds, coManagersAtCap }: ManageParticipantsProps) {
     const router = useRouter();
     const [isDeleting, setIsDeleting] = useState<number | null>(null);
     const [isPromoting, setIsPromoting] = useState<number | null>(null);
-    const [issued, setIssued] = useState<{ name: string; link: string; note: string } | null>(null);
+    const [issued, setIssued] = useState<{ name: string; link: string; participantId: number; seen: boolean } | null>(null);
     const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+
+    // The refresh after promoting brings the new co-manager in. Once it has shown up and later
+    // goes away (the co-manager was removed), the one-time link is stale: drop it.
+    useEffect(() => {
+        if (!issued) return;
+        const present = coManagerParticipantIds.includes(issued.participantId);
+        if (present && !issued.seen) setIssued({ ...issued, seen: true });
+        else if (!present && issued.seen) setIssued(null);
+    }, [issued, coManagerParticipantIds]);
 
     const handleDelete = async (participantId: number, participantName: string) => {
         if (!confirm(`Are you sure you want to remove ${participantName} and all their votes from this event?`)) {
@@ -74,7 +68,7 @@ export function ManageParticipants({ slug, participants, coManagerParticipantIds
     const handlePromote = async (participantId: number, participantName: string) => {
         if (
             !confirm(
-                `Make ${participantName} a co-manager? They get their own admin link and can manage this event, including finalizing, cancelling and deleting it. Their linked Telegram or Discord carries over when it is verified.`,
+                `Make ${participantName} a co-manager? They get their own admin link and can manage this event, including finalizing, cancelling and deleting it. They can link their own Telegram or Discord from the Managers card.`,
             )
         ) {
             return;
@@ -85,7 +79,7 @@ export function ManageParticipants({ slug, participants, coManagerParticipantIds
         try {
             const res = await promoteParticipantToCoManager(slug, participantId);
             if (res.success) {
-                setIssued({ name: res.coManager.name, link: res.link, note: carryOverNote(res) });
+                setIssued({ name: res.coManager.name, link: res.link, participantId, seen: false });
                 router.refresh();
             } else {
                 setMessage({ type: "error", text: res.error });
@@ -118,7 +112,7 @@ export function ManageParticipants({ slug, participants, coManagerParticipantIds
 
             {issued && (
                 <div className="mb-4">
-                    <CoManagerLinkNotice name={issued.name} link={issued.link} note={issued.note} onDone={() => setIssued(null)} />
+                    <CoManagerLinkNotice name={issued.name} link={issued.link} onDone={() => setIssued(null)} />
                 </div>
             )}
 

@@ -10,8 +10,6 @@ interface CoManagerLinkNoticeProps {
     name: string;
     link: string;
     onDone: () => void;
-    /** Extra sentence shown above the link, e.g. which linked accounts carried over. */
-    note?: string;
 }
 
 /**
@@ -19,7 +17,7 @@ interface CoManagerLinkNoticeProps {
  * @description Shows a freshly minted co-manager admin link once, with a copy button and the
  * reminder to share it privately. Used wherever a co-manager link is issued.
  */
-export function CoManagerLinkNotice({ name, link, onDone, note }: CoManagerLinkNoticeProps) {
+export function CoManagerLinkNotice({ name, link, onDone }: CoManagerLinkNoticeProps) {
     const [copied, setCopied] = useState(false);
     const [error, setError] = useState("");
 
@@ -39,7 +37,6 @@ export function CoManagerLinkNotice({ name, link, onDone, note }: CoManagerLinkN
                 <b>Link for {name}.</b> It works like their own admin link: whoever opens it can manage
                 this event. Share it privately. It is shown only once, so copy it now.
             </p>
-            {note && <p className="text-xs text-maybe">{note}</p>}
             <div className="flex items-center gap-2">
                 <input
                     readOnly

@@ -34,7 +34,7 @@ describe('co-manager rules', () => {
 
     it('maps a row to a DTO with booleans instead of platform ids', () => {
         const createdAt = new Date('2026-11-01T00:00:00Z');
-        const dto = toCoManagerDto({ id: 'a', name: 'Sam', chatId: '555', discordId: null, createdAt, lastUsedAt: null, addedById: null });
+        const dto = toCoManagerDto({ id: 'a', name: 'Sam', chatId: '555', discordId: null, createdAt, lastUsedAt: null, addedById: null, participantId: null, participant: null });
         expect(dto).toEqual({
             id: 'a', name: 'Sam', createdAt, lastUsedAt: null, hasTelegram: true, hasDiscord: false,
             addedByName: null, addedByViewer: false, addedCount: 0, canReissue: false, participantId: null, participantName: null,
@@ -45,7 +45,7 @@ describe('co-manager rules', () => {
 describe('co-manager tracking', () => {
     const createdAt = new Date('2026-11-01T00:00:00Z');
     const mk = (id: string, name: string, addedById: string | null) => ({
-        id, name, chatId: null, discordId: null, createdAt, lastUsedAt: null, addedById,
+        id, name, chatId: null, discordId: null, createdAt, lastUsedAt: null, addedById, participantId: null, participant: null,
     });
     // a (owner) -> b -> c, and d (owner)
     const rows = [mk('a', 'Ann', null), mk('b', 'Bo', 'a'), mk('c', 'Cy', 'b'), mk('d', 'Di', null)];

@@ -6,7 +6,7 @@ import Logger from "@/shared/lib/logger";
 import { getBaseUrl } from "@/shared/lib/url";
 import { hashToken, newToken } from "@/shared/lib/token";
 import { slugParam } from "@/shared/lib/action-params";
-import { AppError, ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/shared/errors";
+import { AppError, ConflictError, ForbiddenError, NotFoundError, ValidationError, isForeignKeyViolation, isUniqueViolation } from "@/shared/errors";
 import { getServerConfig } from "@/shared/config/server";
 import { CO_MANAGER_LINK_PREFIX } from "@/shared/lib/co-manager-link";
 import { resolveEventAccess } from "@/features/auth/server/verify";
@@ -44,18 +44,6 @@ const log = Logger.get("CoManagerActions");
 type ActionFailure = { success?: undefined; error: string; code?: string };
 export type CoManagerLinkResult =
     | { success: true; coManager: CoManagerDto; link: string; reissuedSelf?: boolean; error?: undefined }
-    | ActionFailure;
-export type PromoteParticipantResult =
-    | {
-          success: true;
-          coManager: CoManagerDto;
-          link: string;
-          /** Which verified identities were copied from the player onto the new co-manager. */
-          carriedOver: { telegram: boolean; discord: boolean };
-          /** Verified identities left off because another co-manager of this event already holds them. */
-          skipped: ("telegram" | "discord")[];
-          error?: undefined;
-      }
     | ActionFailure;
 export type CoManagerTelegramLinkResult = { success: true; link: string; error?: undefined } | ActionFailure;
 export type UnlinkCoManagerResult = { success: true; error?: undefined } | ActionFailure;
@@ -95,7 +83,20 @@ function linkFor(slug: string, rawToken: string): string {
 
 const capMessage = `An event can have at most ${MAX_CO_MANAGERS} co-managers. Remove one to add another.`;
 
-type CoManagerExtras = { participantId?: number; chatId?: string; discordId?: string };
+/**
+ * A player's name as a co-manager label: cut by code points to at most the label limit in UTF-16
+ * units (never splitting a surrogate pair), trimmed, "Player" when nothing is left.
+ */
+function promotedName(name: string): string {
+    let out = "";
+    for (const ch of name) {
+        if (out.length + ch.length > CO_MANAGER_NAME_MAX_LENGTH) break;
+        out += ch;
+    }
+    return out.trim() || "Player";
+}
+
+type CoManagerExtras = { participantId?: number };
 
 /**
  * The shared core of adding a co-manager: cap check, insert, cap re-check. Any manager may add,
@@ -156,21 +157,10 @@ export async function addCoManager(slug: string, name: string): Promise<CoManage
 /**
  * Promotes one of the event's players to co-manager and returns their admin link, once. Same
  * rules as `addCoManager` (any manager, cap, `addedById`), plus: the player must belong to this
- * event and must not already be a co-manager. The co-manager is named after the player.
- *
- * Identity carry-over. Writer trace of the player's identity columns (whole repo):
- * - `chatId`: written only by the vote route and `linkParticipant`, both from the HMAC-signed
- *   Telegram identity cookie, which only the bot's login flow mints. Verified, so copied.
- * - `discordId`: same two writers, from the signed Discord identity cookie set by Discord OAuth.
- *   Verified, so copied.
- * - `discordUsername`: same writers, but from a client-writable display-name cookie. A label,
- *   not proof. Not copied.
- * - `telegramId` (the handle): typed by the voter in the vote form. Not copied, so the new
- *   co-manager's `telegramHandle` stays empty.
- * An identity another co-manager of this event already holds is skipped (the per-event unique
- * indexes would reject it) and reported; the promotion itself still succeeds.
+ * event and must not already be a co-manager. The co-manager is named after the player. This
+ * records the player only; the co-manager links their own Telegram/Discord from their own row.
  */
-export async function promoteParticipantToCoManager(slug: string, participantId: number): Promise<PromoteParticipantResult> {
+export async function promoteParticipantToCoManager(slug: string, participantId: number): Promise<CoManagerLinkResult> {
     try {
         parseSlug(slug);
         const parsedId = participantIdSchema.safeParse(participantId);
@@ -182,7 +172,7 @@ export async function promoteParticipantToCoManager(slug: string, participantId:
 
         const participant = await prisma.participant.findFirst({
             where: { id: parsedId.data, eventId: event.id },
-            select: { id: true, name: true, chatId: true, discordId: true },
+            select: { id: true, name: true },
         });
         if (!participant) throw new NotFoundError("Player not found");
 
@@ -192,43 +182,20 @@ export async function promoteParticipantToCoManager(slug: string, participantId:
         });
         if (already) throw new ConflictError("That player is already a co-manager.");
 
-        // Skip any verified identity another co-manager of this event already holds.
-        const wanted = [
-            ...(participant.chatId ? [{ chatId: participant.chatId }] : []),
-            ...(participant.discordId ? [{ discordId: participant.discordId }] : []),
-        ];
-        const holders = wanted.length
-            ? ((await prisma.eventCoManager.findMany({
-                  where: { eventId: event.id, OR: wanted },
-                  select: { chatId: true, discordId: true },
-              })) as { chatId: string | null; discordId: string | null }[])
-            : [];
-        const skipped: ("telegram" | "discord")[] = [];
-        const extras: CoManagerExtras = { participantId: participant.id };
-        if (participant.chatId) {
-            if (holders.some((h) => h.chatId === participant.chatId)) skipped.push("telegram");
-            else extras.chatId = participant.chatId;
+        let created: Awaited<ReturnType<typeof createCoManager>>;
+        try {
+            created = await createCoManager(event.id, access, promotedName(participant.name), { participantId: participant.id });
+        } catch (e) {
+            // Two managers promoting the same player at once: the unique index lets one win.
+            if (isUniqueViolation(e)) throw new ConflictError("That player is already a co-manager.");
+            // The player was removed between the lookup and the insert.
+            if (isForeignKeyViolation(e)) throw new NotFoundError("Player not found");
+            throw e;
         }
-        if (participant.discordId) {
-            if (holders.some((h) => h.discordId === participant.discordId)) skipped.push("discord");
-            else extras.discordId = participant.discordId;
-        }
+        const { row, rawToken } = created;
 
-        const { row, rawToken } = await createCoManager(
-            event.id,
-            access,
-            participant.name.trim().slice(0, CO_MANAGER_NAME_MAX_LENGTH) || "Player",
-            extras,
-        );
-
-        log.info("Player promoted to co-manager", { slug, carriedTelegram: !!extras.chatId, carriedDiscord: !!extras.discordId });
-        return {
-            success: true,
-            coManager: toCoManagerDto(row),
-            link: linkFor(slug, rawToken),
-            carriedOver: { telegram: !!extras.chatId, discord: !!extras.discordId },
-            skipped,
-        };
+        log.info("Player promoted to co-manager", { slug });
+        return { success: true, coManager: toCoManagerDto(row), link: linkFor(slug, rawToken) };
     } catch (e) {
         return toActionError(e, "Could not make that player a co-manager. Please try again.");
     }

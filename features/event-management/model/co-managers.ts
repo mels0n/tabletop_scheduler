@@ -53,8 +53,8 @@ export type CoManagerRow = {
     /** The co-manager who added this one; null when the original manager did. */
     addedById: string | null;
     /** The player this co-manager was promoted from, if any and still on the event. */
-    participantId?: number | null;
-    participant?: { name: string } | null;
+    participantId: number | null;
+    participant: { name: string } | null;
 };
 
 /** Manage page only: what the organizers' list shows. No hash and no platform IDs. */
@@ -128,7 +128,7 @@ export function toCoManagerDto(
         addedByViewer: !!row.addedById && viewer?.role === "co-manager" && viewer.coManagerId === row.addedById,
         addedCount: descendantIds(rows, row.id).length,
         canReissue: viewer ? canReissueCoManager(rows, viewer, row.id) : false,
-        participantId: row.participantId ?? null,
+        participantId: row.participantId,
         participantName: row.participant?.name ?? null,
     };
 }

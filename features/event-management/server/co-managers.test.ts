@@ -346,13 +346,12 @@ describe('unlinkCoManagerPlatform', () => {
 });
 
 describe('promoteParticipantToCoManager', () => {
-    const player = (over: Record<string, unknown> = {}) => ({ id: 7, name: '  Pat  ', chatId: null, discordId: null, ...over });
+    const player = (over: Record<string, unknown> = {}) => ({ id: 7, name: '  Pat  ', ...over });
 
     beforeEach(() => {
         mockPrisma.participant.findFirst.mockResolvedValue(player());
-        // No existing link for this player, and no identity holders.
+        // No existing link for this player.
         cm.findFirst.mockResolvedValue(null);
-        cm.findMany.mockResolvedValue([]);
     });
 
     it('creates a co-manager named after the player, linked to the participant, and returns the link once', async () => {
@@ -362,8 +361,6 @@ describe('promoteParticipantToCoManager', () => {
         expect(cm.create.mock.calls[0][0].data).toMatchObject({
             eventId: 42, name: 'Pat', participantId: 7, tokenHash: hashToken(token), addedById: null,
         });
-        expect(res.carriedOver).toEqual({ telegram: false, discord: false });
-        expect(res.skipped).toEqual([]);
         expect(JSON.stringify(cm.create.mock.calls)).not.toContain(token);
     });
 
@@ -420,29 +417,42 @@ describe('promoteParticipantToCoManager', () => {
         expect(cm.create.mock.calls[0][0].data.name).toBe('x'.repeat(40));
     });
 
-    it('copies only the verified identity columns (chatId, discordId), never handles or labels', async () => {
-        mockPrisma.participant.findFirst.mockResolvedValue(
-            player({ chatId: '4242', discordId: '777', telegramId: 'typedhandle', discordUsername: 'Label' }),
-        );
-        const res = await promoteParticipantToCoManager('evt', 7);
-        expect(res).toMatchObject({ success: true, carriedOver: { telegram: true, discord: true }, skipped: [] });
+    it('records the player only: never selects or copies chatId, discordId, handles or labels', async () => {
+        await promoteParticipantToCoManager('evt', 7);
+        expect(mockPrisma.participant.findFirst.mock.calls[0][0].select).toEqual({ id: true, name: true });
         const data = cm.create.mock.calls[0][0].data;
-        expect(data).toMatchObject({ chatId: '4242', discordId: '777' });
-        expect(data).not.toHaveProperty('telegramHandle');
-        expect(data).not.toHaveProperty('discordUsername');
-        // The participant select never asks for the typed handle or the display label.
-        expect(mockPrisma.participant.findFirst.mock.calls[0][0].select).toEqual({ id: true, name: true, chatId: true, discordId: true });
+        for (const key of ['chatId', 'discordId', 'telegramHandle', 'discordUsername']) expect(data).not.toHaveProperty(key);
+        expect(cm.findMany).not.toHaveBeenCalled();
     });
 
-    it('skips an identity another co-manager of the event already holds and says so', async () => {
-        mockPrisma.participant.findFirst.mockResolvedValue(player({ chatId: '4242', discordId: '777' }));
-        cm.findMany.mockResolvedValue([{ chatId: '4242', discordId: null }]);
-        const res = await promoteParticipantToCoManager('evt', 7);
-        expect(res).toMatchObject({ success: true, carriedOver: { telegram: false, discord: true }, skipped: ['telegram'] });
-        const data = cm.create.mock.calls[0][0].data;
-        expect(data).not.toHaveProperty('chatId');
-        expect(data.discordId).toBe('777');
-        expect(cm.findMany.mock.calls[0][0].where.eventId).toBe(42);
+    it('maps a concurrent double promotion (P2002) to the already-a-co-manager conflict', async () => {
+        cm.create.mockRejectedValue(Object.assign(new Error('unique'), { name: 'PrismaClientKnownRequestError', code: 'P2002' }));
+        expect(await promoteParticipantToCoManager('evt', 7)).toEqual({
+            error: 'That player is already a co-manager.',
+            code: 'conflict',
+        });
+    });
+
+    it('maps a player removed mid-promotion (P2003) to not found', async () => {
+        cm.create.mockRejectedValue(Object.assign(new Error('fk'), { name: 'PrismaClientKnownRequestError', code: 'P2003' }));
+        expect(await promoteParticipantToCoManager('evt', 7)).toMatchObject({ error: 'Player not found', code: 'not_found' });
+    });
+
+    it('does not split a surrogate pair when cutting the name', async () => {
+        // 39 units + one emoji (2 units) would be 41: the emoji is dropped whole.
+        mockPrisma.participant.findFirst.mockResolvedValue(player({ name: `${'x'.repeat(39)}\u{1F600}` }));
+        await promoteParticipantToCoManager('evt', 7);
+        expect(cm.create.mock.calls[0][0].data.name).toBe('x'.repeat(39));
+        // 38 units + one emoji is exactly 40: kept.
+        mockPrisma.participant.findFirst.mockResolvedValue(player({ name: `${'x'.repeat(38)}\u{1F600}` }));
+        await promoteParticipantToCoManager('evt', 7);
+        expect(cm.create.mock.calls[1][0].data.name).toBe(`${'x'.repeat(38)}\u{1F600}`);
+    });
+
+    it('falls back to "Player" for a whitespace-only name', async () => {
+        mockPrisma.participant.findFirst.mockResolvedValue(player({ name: '   ' }));
+        await promoteParticipantToCoManager('evt', 7);
+        expect(cm.create.mock.calls[0][0].data.name).toBe('Player');
     });
 
     it('turns an unexpected failure into a generic message', async () => {

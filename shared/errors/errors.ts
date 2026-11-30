@@ -65,3 +65,10 @@ export function isUniqueViolation(err: unknown): boolean {
         && (err as { name?: unknown }).name === "PrismaClientKnownRequestError"
         && (err as { code?: unknown }).code === "P2002";
 }
+
+/** Same duck-typing for a foreign key violation (P2003), e.g. the referenced row was just deleted. */
+export function isForeignKeyViolation(err: unknown): boolean {
+    return typeof err === "object" && err !== null
+        && (err as { name?: unknown }).name === "PrismaClientKnownRequestError"
+        && (err as { code?: unknown }).code === "P2003";
+}

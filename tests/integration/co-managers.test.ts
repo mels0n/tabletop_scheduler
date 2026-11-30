@@ -479,21 +479,25 @@ describe.skipIf(!generatedClientIsSqlite())('co-managers (SQLite integration)', 
                 .findUniqueOrThrow({ where: { slug: 'evt' } })
                 .then((e) => db.prisma.participant.create({ data: { eventId: e.id, name: 'Pat', ...data } }));
 
-        it('copies the verified identity, so the identity cookie grants access', async () => {
+        it('copies nothing from the player: no account is stored and their identity cookie grants no access', async () => {
             const pat = await makePlayer({ chatId: '4242', telegramId: 'typedhandle', discordId: '777', discordUsername: 'PatLabel' });
             const res = await promoteParticipantToCoManager('evt', pat.id);
             if (!res.success) throw new Error(res.error);
-            expect(res.carriedOver).toEqual({ telegram: true, discord: true });
             expect(res.coManager).toMatchObject({ name: 'Pat', participantId: pat.id, participantName: 'Pat' });
 
-            // Typed handle and the client-writable Discord label are never copied.
             const stored = await db.prisma.eventCoManager.findFirstOrThrow();
-            expect(stored).toMatchObject({ chatId: '4242', discordId: '777', telegramHandle: null, discordUsername: null, participantId: pat.id });
+            expect(stored).toMatchObject({
+                chatId: null, discordId: null, telegramHandle: null, discordUsername: null, participantId: pat.id,
+            });
 
+            // The player's verified Telegram account does not become a manager credential.
             setRequestContext({ tabletop_user_chat_id: signIdentity('telegram', '4242') });
-            expect(await resolveEventAccess('evt')).toEqual({ role: 'co-manager', coManagerId: stored.id });
+            expect(await resolveEventAccess('evt')).toBe(false);
+            // The admin link still works, for the co-manager and for the owner.
             setRequestContext({ tabletop_admin_evt: tokenOf(res.link) });
             expect(await resolveEventAccess('evt')).toEqual({ role: 'co-manager', coManagerId: stored.id });
+            setRequestContext({ tabletop_admin_evt: ownerToken });
+            expect(await resolveEventAccess('evt')).toMatchObject({ role: 'owner' });
         });
 
         it('refuses a second promotion of the same player and a player from another event', async () => {
@@ -504,18 +508,6 @@ describe.skipIf(!generatedClientIsSqlite())('co-managers (SQLite integration)', 
             const other = await db.prisma.event.findUniqueOrThrow({ where: { slug: 'other' } });
             const stranger = await db.prisma.participant.create({ data: { eventId: other.id, name: 'Eve' } });
             expect(await promoteParticipantToCoManager('evt', stranger.id)).toMatchObject({ code: 'not_found' });
-        });
-
-        it('skips an identity another co-manager already holds and still creates the row', async () => {
-            const sam = await addCoManager('evt', 'Sam');
-            if (!sam.success) throw new Error(sam.error);
-            await db.prisma.eventCoManager.update({ where: { id: sam.coManager.id }, data: { chatId: '4242' } });
-            const pat = await makePlayer({ chatId: '4242', discordId: '777' });
-
-            const res = await promoteParticipantToCoManager('evt', pat.id);
-            if (!res.success) throw new Error(res.error);
-            expect(res.skipped).toEqual(['telegram']);
-            expect(res.carriedOver).toEqual({ telegram: false, discord: true });
         });
 
         it('removing the player keeps the co-manager; removing the co-manager keeps the player', async () => {

@@ -1,0 +1,264 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+  // Binary targets ensure compatibility with both local Windows dev and Docker (Linux musl, amd64 and arm64)
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x", "linux-musl-arm64-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// --- CORE MODELS ---
+
+// The central entity for the scheduler.
+// Managed via a secret 'adminToken' so users don't need accounts.
+model Event {
+  id          Int           @id @default(autoincrement())
+  slug        String        @unique // Publicly shareable identifier
+  title       String
+  description String?
+  
+  // Security & Management
+  adminToken  String?       // SHA-256 hash of the admin token; always written explicitly
+  
+  // Telegram Integration
+  telegramLink String?      // Invite link to the group chat
+  telegramChatId String?    // The numeric ID of the linked group (for bot notifications)
+  telegramConnectNonce String? // Rotated on every successful /connect; part of the connect code HMAC so each code is single-use
+  managerTelegram String?   // Creator's handle (e.g. @user) used for recovery
+  managerChatId   String?   // Creator's numeric ID (for private bot DMs)
+  pinnedMessageId Int?      // ID of the pinned status message to update/unpin
+  
+  // Discord Integration
+  discordGuildId    String? // ID of the Discord Server
+  discordChannelId  String? // ID of the Channel to post updates in
+  discordMessageId  String? // ID of the pinned "Dashboard" message
+  discordInviteLink String? // Optional direct invite link to the server
+  managerDiscordId  String? // The Discord User ID of the event manager (for recovery)
+  managerDiscordUsername String? // The Discord Username of the event manager
+  
+  // Reminders & Notifications
+  reminderEnabled      Boolean   @default(false)
+  reminderTime         String?   // "HH:mm" (24h) in Event Timezone
+  reminderDays         String?   // "0,1,2,3,4,5,6" (Comma separated, 0=Sun)
+  lastReminderSent     DateTime? // Track to avoid duplicates
+  sessionReminderEnabled     Boolean @default(false) // Post a heads-up in the group/channel before a scheduled session
+  sessionReminderLeadMinutes Int?    // Minutes before session start: 120 | 1440 | 2880 (features/notifications/model/leads.ts)
+  quorumViableNotified Boolean   @default(false)
+  quorumPerfectNotified Boolean  @default(false)
+  quorumReachedAt      DateTime? // Set when quorum is first met (voting reminders stop)
+  
+  // Recovery
+  recoveryToken        String?   @unique // Short temporary token for deep linking
+  recoveryTokenExpires DateTime?
+  
+  // Game Configuration
+  minPlayers  Int           @default(3)
+  maxPlayers  Int?
+  eventType   String        @default("ONE_SHOT") // ONE_SHOT | CAMPAIGN
+  minSessions Int?          // Minimum sessions to schedule (campaigns only)
+  status      String        @default("DRAFT") // DRAFT | FINALIZED | CANCELLED
+  
+  // Finalization State
+  finalizedSlotId Int?
+  finalizedHostId Int?
+  finalizedHost   Participant? @relation("FinalizedHost", fields: [finalizedHostId], references: [id])
+  location        String?
+  timezone        String        @default("UTC") // Captured from creator's browser
+  
+  // External Integration
+  fromUrl         String?       // Callback URL for webhooks
+  fromUrlId       String?       // External Context ID
+  
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  
+  // Relations
+  timeSlots         TimeSlot[]
+  participants      Participant[]
+  finalizedSessions FinalizedSession[]
+  webhooks          WebhookEvent[]
+  coManagers        EventCoManager[]
+
+  @@index([managerChatId])
+  @@index([managerDiscordId])
+  @@index([managerTelegram])
+  @@index([status])
+}
+
+// Represents a voteable window of time.
+model TimeSlot {
+  id        Int       @id @default(autoincrement())
+  event     Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  eventId   Int
+  startTime DateTime
+  endTime   DateTime
+  sessionReminderSentAt DateTime? // Set once the session reminder has been delivered
+  votes            Vote[]
+  finalizedSession FinalizedSession?
+
+  @@index([eventId])
+}
+
+// A user who has interacted with the event.
+// Identity is loosely tracked via localStorage or Telegram ID.
+model Participant {
+  id         Int      @id @default(autoincrement())
+  event      Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  eventId    Int
+  name       String
+  telegramId  String? // The handle (e.g. @user), captured from input or bot
+  chatId      String? // Numeric ID for DM notifications (captured by bot)
+  
+  // Discord Identity
+  discordId       String? // The numeric User ID from Discord
+  discordUsername String? // The username/discriminatorvia webhook)
+  createdAt  DateTime @default(now())
+  status     String   @default("PENDING") // PENDING, ACCEPTED, WAITLIST
+  // Set when a signed participant cookie was first issued for this row. Null = created before
+  // participant cookies existed: editable by stored id until a browser claims it.
+  ownerCookieIssuedAt DateTime?
+  // Last time an "updated their availability" group post went out for this row. Null = never.
+  // Bounds those posts to one per VOTE_ANNOUNCE_COOLDOWN_MINUTES per participant.
+  lastAnnouncedAt DateTime?
+  
+  votes      Vote[]
+  hostedEvents Event[] @relation("FinalizedHost")
+
+  @@index([eventId])
+  @@index([chatId])
+  @@index([discordId])
+  @@index([telegramId])
+}
+
+// Linking table for preferences.
+model Vote {
+  id            Int         @id @default(autoincrement())
+  participant   Participant @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  participantId Int
+  timeSlot      TimeSlot    @relation(fields: [timeSlotId], references: [id], onDelete: Cascade)
+  timeSlotId    Int
+  
+  preference    String      // YES: Available, MAYBE: If needed, NO: Busy
+  canHost       Boolean     @default(false) // Specific willingness to host this slot
+  createdAt     DateTime    @default(now())
+
+  @@unique([participantId, timeSlotId])
+  @@index([participantId])
+  @@index([timeSlotId])
+}
+
+// Tracks individual locked sessions for Campaign-type events.
+// One-shot events use Event.finalizedSlotId instead.
+model FinalizedSession {
+  id         Int      @id @default(autoincrement())
+  eventId    Int
+  timeSlotId Int      @unique
+  event      Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  timeSlot   TimeSlot @relation(fields: [timeSlotId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@index([eventId])
+}
+
+// Additional managers of one event, besides the original manager (the Event's own admin token
+// and manager* columns). Each has its own admin link: only the SHA-256 hash of its token is
+// stored, so a link can be reissued or revoked without touching anyone else's. See ADR 0006.
+model EventCoManager {
+  id              String    @id // 128-bit base62 (shared/lib/token.ts newToken); always written explicitly
+  eventId         Int
+  event           Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  name            String    // Display label chosen by the person who added them
+  tokenHash       String    @unique // SHA-256 hash of the raw admin link token
+  chatId          String?   // Telegram chat id, once this co-manager has linked Telegram
+  telegramHandle  String?
+  discordId       String?   // Discord user id, once linked
+  discordUsername String?
+  createdAt       DateTime  @default(now())
+  lastUsedAt      DateTime? // Best-effort: stamped when the admin link is opened
+  linkToken        String?   @unique // SHA-256 hash of the short-lived token that links this co-manager's Telegram (single use)
+  linkTokenExpires DateTime?
+  addedById       String?   // The co-manager who added this one; null = added by the original manager
+  addedBy         EventCoManager?  @relation("CoManagerAddedBy", fields: [addedById], references: [id], onDelete: Cascade)
+  added           EventCoManager[] @relation("CoManagerAddedBy")
+
+  @@unique([eventId, chatId])
+  @@unique([eventId, discordId])
+  @@index([eventId])
+  @@index([chatId])
+  @@index([discordId])
+  @@index([addedById])
+}
+
+// Temporary tokens for global "My Events" login
+model LoginToken {
+  token     String   @id // SHA-256 hash of the emailed/DM'd token; always written explicitly
+  chatId    String?   // The Telegram Chat ID being authenticated
+  telegramUsername String? // For display purposes (mirrors discordUsername)
+  discordId String?   // The Discord User ID being authenticated
+  discordUsername String? // For display purposes
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([discordId, createdAt])
+  @@index([expiresAt])
+}
+
+// Webhook Delivery Queue
+model WebhookEvent {
+  id          String   @id @default(uuid())
+  event       Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  eventId     Int
+  
+  url         String
+  payload     String   // JSON string
+  status      String   // PENDING, DELIVERED, FAILED
+  attempts    Int      @default(0)
+  nextAttempt DateTime
+  lockedAt    DateTime? // Set while a cron run is delivering this row
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([status, nextAttempt])
+}
+
+// Ko-fi donation records received via webhook.
+// Used for social proof display ("Wall of Love") on the landing page.
+// Only stores public-safe fields; email is intentionally excluded.
+model Donation {
+  id                  String   @id @default(uuid())
+  kofiTransactionId   String   @unique // Deduplication key from Ko-fi webhook payload
+  fromName            String           // Supporter's display name
+  message             String?          // Optional public message left by the supporter
+  amount              String           // Dollar amount as string (e.g., "5.00")
+  amountCents         Int?             // Parsed amount in minor units; null on rows stored before it existed
+  currency            String   @default("USD")
+  isPublic            Boolean  @default(true) // Only display if supporter opted for public visibility
+  type                String   @default("Donation") // Donation, Subscription, Commission, Shop Order
+  rawPayload          String?          // Full JSON payload for debugging and future field extraction
+  donatedAt           DateTime         // Timestamp from Ko-fi
+  createdAt           DateTime @default(now())
+}
+
+// Data migrations (backfills that a schema change cannot express) already applied.
+// Written by scripts/run-data-migrations.mjs in the same transaction as the backfill.
+model AppMigration {
+  id        String   @id // Stable id from scripts/data-migrations/index.mjs
+  appliedAt DateTime @default(now())
+}
+
+// Per-identity direct message preference. Keyed by platform and that platform's user id
+// (the Telegram chat id or Discord user id), so it holds for every event the user joins or
+// manages. No row means direct messages are on.
+model DmPreference {
+  platform   String
+  platformId String
+  dmOptOut   Boolean  @default(false)
+  updatedAt  DateTime @updatedAt
+
+  @@id([platform, platformId])
+}

@@ -3,6 +3,8 @@
 - Status: Accepted
 - Date: 2026-11-29
 
+Extended by [ADR 0007](0007-promote-player-to-co-manager.md).
+
 ## Context
 
 An event has one manager: whoever created it, and whoever they gave the manage link to. Running a group is often shared. One person books the table, another keeps the poll honest, a third handles the group chat. Until now the only way to share the manage page was to send the one admin link around, which has three problems.
@@ -38,10 +40,6 @@ An event can have up to **5 co-managers** besides the original manager (the "own
 **Recovering a co-manager's link.** A co-manager who linked Telegram or Discord can ask for a login link from the public "Lost manager link" form by typing that linked handle, the same form the owner uses. If the handle is the owner's, the existing owner flow runs unchanged. Otherwise, if it matches a linked co-manager of that event, the same non-rotating flow runs for that row: a login link, valid for 15 minutes, for the matched identity is DMed to the matching platform only, together with the manage page address. Nothing is rotated, so the co-manager's admin link is never replaced and nobody who merely knows a handle can lock them out, and no long-lived credential is ever sent in a message. The shared 60 second cooldown on login links for that identity applies, enforced race-free when the token is created. One identity may be the owner of one event and a co-manager of another: each event resolves independently, and on a single event the owner always wins a match.
 
 **Notifications.** Every manager direct message (today the quorum alerts) goes to the original manager and to each co-manager with a linked account, built by one helper in the notifications slice. It de-duplicates per platform, so a Telegram chat or Discord account shared between the owner and a co-manager, or between two co-managers, gets one message. Each recipient's own DM opt-out is honoured per platform id, and the per-platform results merge so the send counts as delivered once any manager receives it. The "tell me once" quorum flags settle on that merged result, so they behave as they do with a single manager, across the whole group. If the original manager's send fails but a co-manager's lands, the alert still counts as sent. If nobody receives it, the flags stay unset and a later vote retries. There is no per-recipient delivery record, so a retry messages every manager again; that repeat is accepted rather than adding a table. Group and channel posts are unchanged.
-
-**Promoting a player.** A manager can turn one of the event's players into a co-manager from the participant list. It runs the same path as adding by name (any manager, the cap, `addedById`), and the co-manager is named after the player. The new row records the player in a nullable `participantId`, unique per event, so a player can be promoted once and the manage page can show "Player: <name>". The foreign key is `ON DELETE SET NULL`: removing the player later clears the link and the co-manager keeps their access, and removing the co-manager never touches the player.
-
-Only proven identity is copied from the player. A player's `chatId` is written from the signed Telegram identity cookie and `discordId` from the signed Discord identity cookie, so both are copied; a co-manager who holds the same cookie then gets in through it, as one who linked it themselves would. The player's typed Telegram handle (`telegramId`) is free text from the vote form, and `discordUsername` is a label from a client-writable cookie, so neither is copied. If another co-manager of the event already holds the same Telegram or Discord account, that field is left off (the unique indexes allow one holder) and the promotion still succeeds.
 
 ## Alternatives rejected
 

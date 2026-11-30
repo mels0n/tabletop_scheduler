@@ -71,7 +71,6 @@ export {
 } from "./server/co-managers";
 export type {
     CoManagerLinkResult,
-    PromoteParticipantResult,
     CoManagerTelegramLinkResult,
     RemoveCoManagerResult,
     UnlinkCoManagerResult,
