@@ -77,6 +77,8 @@ The **Managers** card on the manage page lists the original manager and every co
 5.  **Link your own account.** On their own row, a co-manager can click **Link Telegram** (it opens the bot, which confirms in the chat) or **Link Discord** (a Discord sign-in that asks for nothing beyond your username). A linked account shows as a badge on the row, and **Unlink** removes it again. A linked account does two things: you get the same direct messages the original manager gets (such as the quorum alerts), and you can recover a lost link.
 6.  **Lost your co-manager link?** If you linked Telegram or Discord, open the event page, choose **Lost Manager Link?**, and type the handle of the account you linked. A login link (valid for 15 minutes) and the manage page address are sent to that account's DMs. Your existing link keeps working, and the original manager's link is never changed by this. If you never linked an account, ask the original manager or whoever added you to reissue your link.
 
+7.  **Make a player a co-manager.** In **Manage Participants**, click **Make co-manager** next to a player. They become a co-manager named after the player, and the page shows their admin link once. If the player had linked a verified Telegram or Discord account, it carries over, so they can also get back in through it. A handle typed into the vote form is never copied, because anyone can type any handle. The row shows **Player: <name>**, and the player's row shows a **Co-manager** badge. Removing the player later keeps the co-manager and their access. Removing the co-manager leaves the player on the event.
+
 An event can have at most five co-managers. Remove one to add another. See [ADR 0006](../adr/0006-co-managers.md) for why it works this way.
 
 ---

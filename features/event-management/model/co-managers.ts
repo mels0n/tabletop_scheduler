@@ -15,6 +15,9 @@ export const CO_MANAGER_NAME_MAX_LENGTH = 40;
 /** Display label chosen by whoever adds the co-manager: trimmed, 1 to 40 characters. */
 export const coManagerNameSchema = z.string().trim().min(1).max(CO_MANAGER_NAME_MAX_LENGTH);
 
+/** `Participant.id` of the player being promoted to co-manager. */
+export const participantIdSchema = z.number().int().positive();
+
 export { CO_MANAGER_LINK_PREFIX } from "@/shared/lib/co-manager-link";
 
 /** A co-manager Telegram link token stays valid this long and works once. */
@@ -36,6 +39,8 @@ export const coManagerSelect = {
     createdAt: true,
     lastUsedAt: true,
     addedById: true,
+    participantId: true,
+    participant: { select: { name: true } },
 } as const;
 
 export type CoManagerRow = {
@@ -47,6 +52,9 @@ export type CoManagerRow = {
     lastUsedAt: Date | null;
     /** The co-manager who added this one; null when the original manager did. */
     addedById: string | null;
+    /** The player this co-manager was promoted from, if any and still on the event. */
+    participantId?: number | null;
+    participant?: { name: string } | null;
 };
 
 /** Manage page only: what the organizers' list shows. No hash and no platform IDs. */
@@ -65,6 +73,9 @@ export type CoManagerDto = {
     addedCount: number;
     /** The viewer may reissue this link: the owner, the holder, or someone who added them (transitively). */
     canReissue: boolean;
+    /** The player this co-manager was promoted from; null when added by name or the player was removed. */
+    participantId: number | null;
+    participantName: string | null;
 };
 
 /** Who is looking: the original manager, or one co-manager. */
@@ -117,6 +128,8 @@ export function toCoManagerDto(
         addedByViewer: !!row.addedById && viewer?.role === "co-manager" && viewer.coManagerId === row.addedById,
         addedCount: descendantIds(rows, row.id).length,
         canReissue: viewer ? canReissueCoManager(rows, viewer, row.id) : false,
+        participantId: row.participantId ?? null,
+        participantName: row.participant?.name ?? null,
     };
 }
 

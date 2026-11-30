@@ -62,7 +62,7 @@ describe('loadManagePage', () => {
         expect(data.coManagers).toEqual([
             {
                 id: 'cm1', name: 'Sam', createdAt, lastUsedAt: null, hasTelegram: true, hasDiscord: false,
-                addedByName: null, addedByViewer: false, addedCount: 0, canReissue: true,
+                addedByName: null, addedByViewer: false, addedCount: 0, canReissue: true, participantId: null, participantName: null,
             },
         ]);
         expect(JSON.stringify(data.coManagers)).not.toContain('555');

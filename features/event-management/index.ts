@@ -63,6 +63,7 @@ export {
 } from "./server/actions";
 export {
     addCoManager,
+    promoteParticipantToCoManager,
     reissueCoManagerLink,
     removeCoManager,
     startCoManagerTelegramLink,
@@ -70,6 +71,7 @@ export {
 } from "./server/co-managers";
 export type {
     CoManagerLinkResult,
+    PromoteParticipantResult,
     CoManagerTelegramLinkResult,
     RemoveCoManagerResult,
     UnlinkCoManagerResult,

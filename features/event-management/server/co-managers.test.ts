@@ -7,6 +7,7 @@ import { setAdminCookie } from '@/features/auth/server/actions';
 import { MAX_CO_MANAGERS } from '../model/co-managers';
 import {
     addCoManager,
+    promoteParticipantToCoManager,
     reissueCoManagerLink,
     removeCoManager,
     startCoManagerTelegramLink,
@@ -21,6 +22,7 @@ vi.mock('@/features/telegram', () => ({ getBotUsername: vi.fn(async () => 'TestB
 
 const mockPrisma = prisma as unknown as {
     event: { findUnique: ReturnType<typeof vi.fn> };
+    participant: { findFirst: ReturnType<typeof vi.fn> };
     eventCoManager: {
         count: ReturnType<typeof vi.fn>;
         create: ReturnType<typeof vi.fn>;
@@ -340,5 +342,113 @@ describe('unlinkCoManagerPlatform', () => {
         access.mockResolvedValue({ role: 'co-manager', coManagerId: 'cm1' });
         expect(await unlinkCoManagerPlatform('evt', 'email')).toMatchObject({ code: 'validation' });
         expect(cm.updateMany).not.toHaveBeenCalled();
+    });
+});
+
+describe('promoteParticipantToCoManager', () => {
+    const player = (over: Record<string, unknown> = {}) => ({ id: 7, name: '  Pat  ', chatId: null, discordId: null, ...over });
+
+    beforeEach(() => {
+        mockPrisma.participant.findFirst.mockResolvedValue(player());
+        // No existing link for this player, and no identity holders.
+        cm.findFirst.mockResolvedValue(null);
+        cm.findMany.mockResolvedValue([]);
+    });
+
+    it('creates a co-manager named after the player, linked to the participant, and returns the link once', async () => {
+        const res = await promoteParticipantToCoManager('evt', 7);
+        if (!res.success) throw new Error('expected success');
+        const token = new URL(res.link).searchParams.get('token')!;
+        expect(cm.create.mock.calls[0][0].data).toMatchObject({
+            eventId: 42, name: 'Pat', participantId: 7, tokenHash: hashToken(token), addedById: null,
+        });
+        expect(res.carriedOver).toEqual({ telegram: false, discord: false });
+        expect(res.skipped).toEqual([]);
+        expect(JSON.stringify(cm.create.mock.calls)).not.toContain(token);
+    });
+
+    it('looks the player up scoped to this event', async () => {
+        await promoteParticipantToCoManager('evt', 7);
+        expect(mockPrisma.participant.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 7, eventId: 42 } }));
+    });
+
+    it('rejects a player who is not on this event', async () => {
+        mockPrisma.participant.findFirst.mockResolvedValue(null);
+        expect(await promoteParticipantToCoManager('evt', 7)).toMatchObject({ code: 'not_found' });
+        expect(cm.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects a player who is already a co-manager', async () => {
+        cm.findFirst.mockResolvedValue({ id: 'cm1' });
+        expect(await promoteParticipantToCoManager('evt', 7)).toMatchObject({ code: 'conflict' });
+        expect(cm.create).not.toHaveBeenCalled();
+    });
+
+    it('enforces the cap', async () => {
+        cm.count.mockResolvedValue(MAX_CO_MANAGERS);
+        expect(await promoteParticipantToCoManager('evt', 7)).toMatchObject({ code: 'conflict' });
+        expect(cm.create).not.toHaveBeenCalled();
+    });
+
+    it('rolls back when a concurrent add pushed the count over the cap', async () => {
+        cm.count.mockResolvedValueOnce(MAX_CO_MANAGERS - 1).mockResolvedValueOnce(MAX_CO_MANAGERS + 1);
+        expect(await promoteParticipantToCoManager('evt', 7)).toMatchObject({ code: 'conflict' });
+        expect(cm.deleteMany).toHaveBeenCalledWith({ where: { id: 'cm1' } });
+    });
+
+    it('tracks who promoted: the owner as null, a co-manager by id', async () => {
+        await promoteParticipantToCoManager('evt', 7);
+        expect(cm.create.mock.calls[0][0].data.addedById).toBeNull();
+        access.mockResolvedValue({ role: 'co-manager', coManagerId: 'cm9' });
+        await promoteParticipantToCoManager('evt', 7);
+        expect(cm.create.mock.calls[1][0].data.addedById).toBe('cm9');
+    });
+
+    it('rejects a non-manager and invalid input before any lookup', async () => {
+        access.mockResolvedValue(false);
+        expect(await promoteParticipantToCoManager('evt', 7)).toMatchObject({ code: 'forbidden' });
+        expect(await promoteParticipantToCoManager('bad slug!', 7)).toMatchObject({ code: 'validation' });
+        expect(await promoteParticipantToCoManager('evt', -1)).toMatchObject({ code: 'validation' });
+        expect(await promoteParticipantToCoManager('evt', 1.5)).toMatchObject({ code: 'validation' });
+        expect(mockPrisma.participant.findFirst).not.toHaveBeenCalled();
+        expect(cm.create).not.toHaveBeenCalled();
+    });
+
+    it('trims the player name to the co-manager name maximum', async () => {
+        mockPrisma.participant.findFirst.mockResolvedValue(player({ name: 'x'.repeat(60) }));
+        await promoteParticipantToCoManager('evt', 7);
+        expect(cm.create.mock.calls[0][0].data.name).toBe('x'.repeat(40));
+    });
+
+    it('copies only the verified identity columns (chatId, discordId), never handles or labels', async () => {
+        mockPrisma.participant.findFirst.mockResolvedValue(
+            player({ chatId: '4242', discordId: '777', telegramId: 'typedhandle', discordUsername: 'Label' }),
+        );
+        const res = await promoteParticipantToCoManager('evt', 7);
+        expect(res).toMatchObject({ success: true, carriedOver: { telegram: true, discord: true }, skipped: [] });
+        const data = cm.create.mock.calls[0][0].data;
+        expect(data).toMatchObject({ chatId: '4242', discordId: '777' });
+        expect(data).not.toHaveProperty('telegramHandle');
+        expect(data).not.toHaveProperty('discordUsername');
+        // The participant select never asks for the typed handle or the display label.
+        expect(mockPrisma.participant.findFirst.mock.calls[0][0].select).toEqual({ id: true, name: true, chatId: true, discordId: true });
+    });
+
+    it('skips an identity another co-manager of the event already holds and says so', async () => {
+        mockPrisma.participant.findFirst.mockResolvedValue(player({ chatId: '4242', discordId: '777' }));
+        cm.findMany.mockResolvedValue([{ chatId: '4242', discordId: null }]);
+        const res = await promoteParticipantToCoManager('evt', 7);
+        expect(res).toMatchObject({ success: true, carriedOver: { telegram: false, discord: true }, skipped: ['telegram'] });
+        const data = cm.create.mock.calls[0][0].data;
+        expect(data).not.toHaveProperty('chatId');
+        expect(data.discordId).toBe('777');
+        expect(cm.findMany.mock.calls[0][0].where.eventId).toBe(42);
+    });
+
+    it('turns an unexpected failure into a generic message', async () => {
+        cm.create.mockRejectedValue(new Error('secret db detail'));
+        expect(await promoteParticipantToCoManager('evt', 7)).toEqual({
+            error: 'Could not make that player a co-manager. Please try again.',
+        });
     });
 });

@@ -37,7 +37,7 @@ describe('co-manager rules', () => {
         const dto = toCoManagerDto({ id: 'a', name: 'Sam', chatId: '555', discordId: null, createdAt, lastUsedAt: null, addedById: null });
         expect(dto).toEqual({
             id: 'a', name: 'Sam', createdAt, lastUsedAt: null, hasTelegram: true, hasDiscord: false,
-            addedByName: null, addedByViewer: false, addedCount: 0, canReissue: false,
+            addedByName: null, addedByViewer: false, addedCount: 0, canReissue: false, participantId: null, participantName: null,
         });
     });
 });

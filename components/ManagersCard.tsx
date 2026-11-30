@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Check, Copy, KeyRound, Loader2, Send, UserPlus, Users } from "lucide-react";
+import { KeyRound, Loader2, Send, UserPlus, Users } from "lucide-react";
 import {
     addCoManager,
     reissueCoManagerLink,
@@ -13,6 +13,7 @@ import {
 import type { CoManagerDto } from "@/features/event-management";
 import { ClientDate } from "@/components/ClientDate";
 import { SyncBadge } from "@/components/SyncBadge";
+import { CoManagerLinkNotice } from "@/components/CoManagerLinkNotice";
 
 interface ManagersCardProps {
     slug: string;
@@ -58,7 +59,6 @@ export function ManagersCard({
     const [adding, setAdding] = useState(false);
     const [error, setError] = useState("");
     const [issued, setIssued] = useState<{ name: string; link: string } | null>(null);
-    const [copied, setCopied] = useState(false);
 
     const [waitingForTelegram, setWaitingForTelegram] = useState(false);
     const self = coManagers.find((cm) => cm.id === viewerCoManagerId);
@@ -83,7 +83,6 @@ export function ManagersCard({
 
     const showLink = (coManagerName: string, link: string) => {
         setIssued({ name: coManagerName, link });
-        setCopied(false);
     };
 
     const handleAdd = async (e: FormEvent) => {
@@ -195,17 +194,6 @@ export function ManagersCard({
         }
     };
 
-    const handleCopy = async () => {
-        if (!issued) return;
-        try {
-            await navigator.clipboard.writeText(issued.link);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
-        } catch {
-            setError("Could not copy the link. Select it and copy it by hand.");
-        }
-    };
-
     return (
         <div className="p-4 bg-surface border border-line rounded-card space-y-4">
             <h3 className="font-semibold text-parchment flex items-center gap-2">
@@ -238,6 +226,7 @@ export function ManagersCard({
                             </div>
                             <p className="text-xs text-mist">
                                 {cm.addedByViewer ? "Added by you" : `Added by ${cm.addedByName ?? "the original manager"}`}
+                                {cm.participantName && <>{" · "}Player: {cm.participantName}</>}
                                 {" · "}
                                 {cm.lastUsedAt ? (
                                     <>Link last opened <ClientDate date={cm.lastUsedAt} formatStr="PP" /></>
@@ -286,30 +275,7 @@ export function ManagersCard({
                 })}
             </ul>
 
-            {issued && (
-                <div className="p-3 bg-maybe-bg border border-maybe rounded-control space-y-2" role="status">
-                    <p className="text-xs text-maybe">
-                        <b>Link for {issued.name}.</b> It works like their own admin link: whoever opens it can manage
-                        this event. Share it privately. It is shown only once, so copy it now.
-                    </p>
-                    <div className="flex items-center gap-2">
-                        <input
-                            readOnly
-                            value={issued.link}
-                            aria-label={`Admin link for ${issued.name}`}
-                            onFocus={(e) => e.currentTarget.select()}
-                            className="flex-1 min-w-0 bg-field border border-line-strong text-parchment text-xs rounded-control p-2"
-                        />
-                        <button type="button" onClick={handleCopy} className={`${buttonClass} flex items-center gap-1`}>
-                            {copied ? <Check className="w-3 h-3 text-yes" /> : <Copy className="w-3 h-3" />}
-                            {copied ? "Copied!" : "Copy"}
-                        </button>
-                    </div>
-                    <button type="button" onClick={() => setIssued(null)} className="text-xs text-mist underline">
-                        Done
-                    </button>
-                </div>
-            )}
+            {issued && <CoManagerLinkNotice name={issued.name} link={issued.link} onDone={() => setIssued(null)} />}
 
             {atCap ? (
                 <p className="text-xs text-mist">

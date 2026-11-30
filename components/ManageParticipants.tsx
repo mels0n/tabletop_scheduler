@@ -3,15 +3,41 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import type { ManageParticipant } from "@/features/event-management/model/dto";
+import { promoteParticipantToCoManager } from "@/features/event-management/server/co-managers";
+import { CoManagerLinkNotice } from "@/components/CoManagerLinkNotice";
 
 interface ManageParticipantsProps {
     slug: string;
     participants: ManageParticipant[];
+    /** Players who are already co-managers: they get a badge instead of the action. */
+    coManagerParticipantIds?: number[];
+    /** The event already has the most co-managers it can have: the action is hidden. */
+    coManagersAtCap?: boolean;
 }
 
-export function ManageParticipants({ slug, participants }: ManageParticipantsProps) {
+const actionClass =
+    "px-2 py-1 text-xs text-parchment-2 hover:bg-surface-2 rounded-control border border-transparent hover:border-line-strong transition-colors disabled:opacity-50";
+
+/** What the one-time link notice says about the player's linked accounts. */
+function carryOverNote(res: { carriedOver: { telegram: boolean; discord: boolean }; skipped: ("telegram" | "discord")[] }): string {
+    const carried = [res.carriedOver.telegram && "Telegram", res.carriedOver.discord && "Discord"].filter(Boolean);
+    const parts: string[] = [];
+    parts.push(
+        carried.length > 0
+            ? `Their verified ${carried.join(" and ")} carried over, so they can also get back in through it.`
+            : "No verified Telegram or Discord was linked to this player, so nothing carried over.",
+    );
+    if (res.skipped.length > 0) {
+        parts.push(`Their ${res.skipped.map((p) => (p === "telegram" ? "Telegram" : "Discord")).join(" and ")} is already linked to another co-manager, so it was left off.`);
+    }
+    return parts.join(" ");
+}
+
+export function ManageParticipants({ slug, participants, coManagerParticipantIds = [], coManagersAtCap = false }: ManageParticipantsProps) {
     const router = useRouter();
     const [isDeleting, setIsDeleting] = useState<number | null>(null);
+    const [isPromoting, setIsPromoting] = useState<number | null>(null);
+    const [issued, setIssued] = useState<{ name: string; link: string; note: string } | null>(null);
     const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
     const handleDelete = async (participantId: number, participantName: string) => {
@@ -45,6 +71,32 @@ export function ManageParticipants({ slug, participants }: ManageParticipantsPro
         }
     };
 
+    const handlePromote = async (participantId: number, participantName: string) => {
+        if (
+            !confirm(
+                `Make ${participantName} a co-manager? They get their own admin link and can manage this event, including finalizing, cancelling and deleting it. Their linked Telegram or Discord carries over when it is verified.`,
+            )
+        ) {
+            return;
+        }
+
+        setIsPromoting(participantId);
+        setMessage(null);
+        try {
+            const res = await promoteParticipantToCoManager(slug, participantId);
+            if (res.success) {
+                setIssued({ name: res.coManager.name, link: res.link, note: carryOverNote(res) });
+                router.refresh();
+            } else {
+                setMessage({ type: "error", text: res.error });
+            }
+        } catch {
+            setMessage({ type: "error", text: "Could not make that player a co-manager. Please try again." });
+        } finally {
+            setIsPromoting(null);
+        }
+    };
+
     if (participants.length === 0) {
         return null;
     }
@@ -64,6 +116,12 @@ export function ManageParticipants({ slug, participants }: ManageParticipantsPro
                 </div>
             )}
 
+            {issued && (
+                <div className="mb-4">
+                    <CoManagerLinkNotice name={issued.name} link={issued.link} note={issued.note} onDone={() => setIssued(null)} />
+                </div>
+            )}
+
             <ul className="space-y-3">
                 {participants.map((p) => (
                     <li key={p.id} className="flex items-center justify-between gap-3 p-3 rounded-control bg-field border border-line">
@@ -79,14 +137,32 @@ export function ManageParticipants({ slug, participants }: ManageParticipantsPro
                             </div>
                         </div>
 
-                        <button
-                            onClick={() => handleDelete(p.id, p.name)}
-                            disabled={isDeleting === p.id}
-                            className="px-2 py-1 text-xs text-no hover:bg-no-bg rounded-control border border-transparent hover:border-no transition-colors disabled:opacity-50"
-                            title="Remove participant and their votes"
-                        >
-                            {isDeleting === p.id ? "Removing..." : "Remove"}
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                            {coManagerParticipantIds.includes(p.id) ? (
+                                <span className="text-xs font-medium text-gold-bright bg-surface-2 px-2 py-0.5 rounded-[3px] border border-line-strong">
+                                    Co-manager
+                                </span>
+                            ) : (
+                                !coManagersAtCap && (
+                                    <button
+                                        onClick={() => handlePromote(p.id, p.name)}
+                                        disabled={isPromoting === p.id}
+                                        className={actionClass}
+                                        title="Give this player their own admin link"
+                                    >
+                                        {isPromoting === p.id ? "Promoting..." : "Make co-manager"}
+                                    </button>
+                                )
+                            )}
+                            <button
+                                onClick={() => handleDelete(p.id, p.name)}
+                                disabled={isDeleting === p.id}
+                                className="px-2 py-1 text-xs text-no hover:bg-no-bg rounded-control border border-transparent hover:border-no transition-colors disabled:opacity-50"
+                                title="Remove participant and their votes"
+                            >
+                                {isDeleting === p.id ? "Removing..." : "Remove"}
+                            </button>
+                        </div>
                     </li>
                 ))}
             </ul>
