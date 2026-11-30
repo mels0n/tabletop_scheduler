@@ -30,7 +30,13 @@ export async function sendDirectMessageToManagers(
     options?: DirectMessageOptions
 ): Promise<DeliveryResult> {
     const targets = managerRecipients(event);
-    const results = await Promise.all(targets.map((target) => sendDirectMessage(target, message, context, options)));
+    // The original manager, when linked, is always first. Only the position is logged, never an id.
+    const hasOwner = Boolean(event.managerChatId || event.managerDiscordId);
+    const results = await Promise.all(
+        targets.map((target, i) =>
+            sendDirectMessage(target, message, { ...context, recipient: i, isOwner: hasOwner && i === 0 }, options)
+        )
+    );
     return {
         telegram: bestOutcome(results.map((r) => r.telegram)),
         discord: bestOutcome(results.map((r) => r.discord)),

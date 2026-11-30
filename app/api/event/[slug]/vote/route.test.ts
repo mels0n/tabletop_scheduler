@@ -406,6 +406,43 @@ describe('POST /api/event/[slug]/vote - manager quorum alerts', () => {
             expect(mockEventUpdate).toHaveBeenCalledWith({ where: { id: 1 }, data: { quorumViableNotified: true } });
         });
 
+        it('leaves both perfect-match flags unset when the owner and the co-manager DMs both failed', async () => {
+            withCoManager();
+            mockQuorum.mockReturnValue({ perfect: true, viable: true });
+            mockSend.mockImplementation(byChat(result(failed), result(failed)));
+
+            await POST(mockRequest(body), { params: Promise.resolve({ slug: '1' }) });
+            await flushAfter();
+
+            expect(mockEventUpdate).not.toHaveBeenCalled();
+        });
+
+        it('leaves the flags unset when the owner opted out and the co-manager DM failed', async () => {
+            withCoManager();
+            mockQuorum.mockReturnValue({ perfect: true, viable: true });
+            mockSend.mockImplementation(byChat(result({ status: 'skipped', reason: 'opted_out' }), result(failed)));
+
+            await POST(mockRequest(body), { params: Promise.resolve({ slug: '1' }) });
+            await flushAfter();
+
+            expect(mockEventUpdate).not.toHaveBeenCalled();
+        });
+
+        it('leaves the flags unset when every manager opted out, and sends nothing', async () => {
+            withCoManager();
+            mockQuorum.mockReturnValue({ perfect: true, viable: true });
+            const optedOut = result({ status: 'skipped', reason: 'opted_out' });
+            mockSend.mockImplementation(byChat(optedOut, optedOut));
+
+            await POST(mockRequest(body), { params: Promise.resolve({ slug: '1' }) });
+            await flushAfter();
+
+            expect(mockEventUpdate).not.toHaveBeenCalled();
+            // Every attempt was an opt-out skip, so no outcome was ever "sent".
+            const outcomes = await Promise.all(mockSend.mock.results.map((r: any) => r.value));
+            expect(outcomes.some((o: any) => o.telegram.status === 'sent' || o.discord.status === 'sent')).toBe(false);
+        });
+
         it('sets both perfect-match flags when the owner DM failed but a co-manager got it', async () => {
             withCoManager();
             mockQuorum.mockReturnValue({ perfect: true, viable: true });

@@ -8,10 +8,14 @@ const { sendTelegramMessageResult, sendDiscordDM } = vi.hoisted(() => ({
 vi.mock("@/features/telegram/lib/telegram-client", () => ({ sendTelegramMessageResult }));
 vi.mock("@/features/integrations/discord/model/discord", () => ({ sendDiscordMessage: vi.fn(), sendDiscordDM }));
 vi.mock("@/shared/lib/prisma");
+vi.mock("./deliver", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("./deliver")>();
+    return { ...actual, sendDirectMessage: vi.fn(actual.sendDirectMessage) };
+});
 
 import prisma from "@/shared/lib/prisma";
 import { sendDirectMessageToManagers } from "./manager-delivery";
-import { isDelivered } from "./deliver";
+import { isDelivered, sendDirectMessage } from "./deliver";
 
 const findPreference = prisma.dmPreference.findUnique as unknown as ReturnType<typeof vi.fn>;
 const optedOut = (platform: "telegram" | "discord", id: string) => async ({ where }: { where: { platform_platformId: { platform: string; platformId: string } } }) =>
@@ -20,8 +24,10 @@ const optedOut = (platform: "telegram" | "discord", id: string) => async ({ wher
 const message = { html: "<b>Quorum</b>" };
 
 describe("sendDirectMessageToManagers", () => {
-    beforeEach(() => {
+    beforeEach(async () => {
         vi.resetAllMocks();
+        const actual = await vi.importActual<typeof import("./deliver")>("./deliver");
+        vi.mocked(sendDirectMessage).mockImplementation(actual.sendDirectMessage);
         vi.stubEnv("TELEGRAM_BOT_TOKEN", "tg-token");
         vi.stubEnv("DISCORD_BOT_TOKEN", "dc-token");
         findPreference.mockResolvedValue(null);
@@ -109,5 +115,25 @@ describe("sendDirectMessageToManagers", () => {
         expect(sendDiscordDM).not.toHaveBeenCalled();
         expect(isDelivered(result)).toBe(false);
         expect(result.telegram).toEqual({ status: "skipped", reason: "not_linked" });
+    });
+
+    it("tags each send with its recipient position and whether it is the owner, never an id", async () => {
+        await sendDirectMessageToManagers(
+            { managerChatId: "1", coManagers: [{ chatId: "2", discordId: null }] },
+            message,
+            { eventId: 7 },
+        );
+
+        const contexts = vi.mocked(sendDirectMessage).mock.calls.map((c) => c[2]);
+        expect(contexts).toEqual([
+            { eventId: 7, recipient: 0, isOwner: true },
+            { eventId: 7, recipient: 1, isOwner: false },
+        ]);
+    });
+
+    it("does not mark a co-manager as the owner when the owner has no linked account", async () => {
+        await sendDirectMessageToManagers({ coManagers: [{ chatId: "2", discordId: null }] }, message);
+
+        expect(vi.mocked(sendDirectMessage).mock.calls[0][2]).toEqual({ recipient: 0, isOwner: false });
     });
 });

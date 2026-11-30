@@ -75,7 +75,7 @@ class ParticipantNotOwnedError extends AppError {
  *    only when `lastAnnouncedAt` is unset or older than VOTE_ANNOUNCE_COOLDOWN_MINUTES (0 =
  *    every vote), decided and stamped in the transaction. The dashboard syncs on every vote. Slow or failing Telegram/Discord calls can no longer time
  *    out the vote and make the client retry. `quorumViableNotified`/`quorumPerfectNotified`
- *    are set only when the DM was delivered.
+ *    are set once any manager received the DM (see ADR 0006).
  *
  * @param {Request} req - JSON Payload: { name, telegramId, votes: [{ slotId, preference, canHost }], participantId?, slug?, linkTelegram?, linkDiscord? }
  *   `linkTelegram`/`linkDiscord` (each default true): when explicitly false, opts this
