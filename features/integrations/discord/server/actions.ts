@@ -33,8 +33,11 @@ export async function recoverDiscordManagerLink(slug: string, username: string) 
     username = username.replace('@', '').trim();
     const event = await prisma.event.findUnique({ where: { slug } });
 
-    if (!event || !event.managerDiscordId) {
+    if (!event) {
         return { error: "No Discord account linked to this event." };
+    }
+    if (!event.managerDiscordId) {
+        return (await recoverAsCoManager(event.id, slug, username)) ?? { error: "No Discord account linked to this event." };
     }
 
     const normalize = (name: string) => name.toLowerCase().replace('@', '').trim();
@@ -65,8 +68,26 @@ export async function recoverDiscordManagerLink(slug: string, username: string) 
         return await recoverManagerLink(slug, username, "discord");
     }
 
+    // Not the owner's username: it may be a co-manager's, who gets the same non-rotating login link.
+    const asCoManager = await recoverAsCoManager(event.id, slug, username);
+    if (asCoManager) return asCoManager;
+
     log.warn("Manager Discord recovery failed: Username mismatch", { slug, input: username, stored: storedName });
     return { error: "Discord username does not match our records." };
+}
+
+/**
+ * The co-manager recovery outcome, or null when the event has no co-manager with a linked
+ * Discord account or none matches this username.
+ */
+async function recoverAsCoManager(eventId: number, slug: string, username: string) {
+    const linkedCoManagers = await prisma.eventCoManager.count({ where: { eventId, discordId: { not: null } } });
+    if (!linkedCoManagers) return null;
+
+    const res = await recoverManagerLink(slug, username, "discord");
+    // Without a co-manager match, the shared path answers with one of its two generic refusals,
+    // both marked `code: "NO_MATCH"`.
+    return !res.success && res.code === "NO_MATCH" ? null : res;
 }
 
 type ActionFailure = { success?: undefined; error: string; code?: string };

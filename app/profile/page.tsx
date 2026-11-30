@@ -22,7 +22,8 @@ export const metadata: Metadata = {
  * Responsibilities:
  * 1. Reads the signed identity cookies (`tabletop_user_chat_id`, `tabletop_user_discord_id`).
  * 2. If present, fetches all associated events from the database:
- *    - Events Managed (where managerChatId matches).
+ *    - Events Managed (where managerChatId matches, or a co-manager row of the event
+ *      carries the viewer's identity; both show as MANAGER).
  *    - Events Participated (via Participant relation).
  * 3. Maps and de-duplicates events (Manager role supersedes Participant role for
  *    the `role` field, but sync badge `sources` and `participantId` always come
@@ -62,7 +63,7 @@ export default async function ProfilePage() {
         const [managed, managedDiscord, participated, participatedDiscord] = await Promise.all([
             chatId
                 ? prisma.event.findMany({
-                    where: { managerChatId: chatId },
+                    where: { OR: [{ managerChatId: chatId }, { coManagers: { some: { chatId } } }] },
                     select: {
                         id: true,
                         slug: true,
@@ -78,7 +79,7 @@ export default async function ProfilePage() {
                 : Promise.resolve([]),
             discordId
                 ? prisma.event.findMany({
-                    where: { managerDiscordId: discordId },
+                    where: { OR: [{ managerDiscordId: discordId }, { coManagers: { some: { discordId } } }] },
                     select: {
                         id: true,
                         slug: true,

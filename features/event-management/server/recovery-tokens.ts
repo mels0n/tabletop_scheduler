@@ -5,7 +5,8 @@ import { getBaseUrl } from "@/shared/lib/url";
 import { hashToken, newToken } from "@/shared/lib/token";
 import { normalizeHandle } from "@/shared/lib/handle";
 import { ForbiddenError, NotFoundError, RateLimitError } from "@/shared/errors";
-import { requireEventAdmin } from "@/features/auth/server/verify";
+import { requireEventOwner, resolveEventAccess } from "@/features/auth/server/verify";
+import { CO_MANAGER_LINK_TTL_MS } from "../model/co-managers";
 import { connectCodeFor, newConnectNonce } from "@/features/telegram/model/connect-code";
 
 /**
@@ -22,14 +23,15 @@ const LOGIN_TOKEN_TTL_MS = 15 * 60 * 1000;
 const SHORT_TOKEN_TTL_MS = 15 * 60 * 1000;
 /** Minimum gap between login links for one manager identity. */
 export const MANAGER_LINK_COOLDOWN_MS = 60 * 1000;
-const RATE_LIMITED = "A link was just sent. Please wait a minute before requesting another.";
+export const RATE_LIMITED ="A link was just sent. Please wait a minute before requesting another.";
 
 /**
  * Rotates the event's admin token and returns a ready-to-use admin link.
- * Admin only: rotation locks out every other holder of the old link.
+ * Owner only: rotation locks out every other holder of the old link, and a co-manager must
+ * never be able to replace the original manager's link.
  */
 export async function generateManagerMagicLink(slug: string): Promise<string> {
-    await requireEventAdmin(slug);
+    await requireEventOwner(slug);
 
     const rawToken = newToken();
     await prisma.event.update({
@@ -43,10 +45,10 @@ export async function generateManagerMagicLink(slug: string): Promise<string> {
  * Creates a 15-minute, single-use token (128 bits; tokens minted as 8 hex chars before
  * the change still redeem by hash until they expire) the admin opens as
  * `t.me/<bot>?start=rec_<token>` to register their Telegram account as manager.
- * Only the hash is stored. Admin only: redeeming it can claim the Telegram manager slot.
+ * Only the hash is stored. Owner only: redeeming it can claim the Telegram manager slot.
  */
 export async function generateShortRecoveryToken(slug: string): Promise<string> {
-    await requireEventAdmin(slug);
+    await requireEventOwner(slug);
 
     const rawToken = newToken();
     await prisma.event.update({
@@ -56,6 +58,28 @@ export async function generateShortRecoveryToken(slug: string): Promise<string> 
             recoveryTokenExpires: new Date(Date.now() + SHORT_TOKEN_TTL_MS),
         },
     });
+    return rawToken;
+}
+
+/**
+ * Creates a 15-minute, single-use token (128 bits, only the hash stored) the signed-in co-manager
+ * opens as `t.me/<bot>?start=cml_<token>` to link their own Telegram account. It is written to
+ * the caller's OWN co-manager row, never to the event, so it can never touch the owner's
+ * fields. Co-manager only: the owner links Telegram through `generateShortRecoveryToken`.
+ */
+export async function generateCoManagerLinkToken(slug: string): Promise<string> {
+    const access = await resolveEventAccess(slug);
+    if (!access || access.role !== "co-manager") throw new ForbiddenError();
+
+    const rawToken = newToken();
+    const { count } = await prisma.eventCoManager.updateMany({
+        where: { id: access.coManagerId, event: { slug } },
+        data: {
+            linkToken: hashToken(rawToken),
+            linkTokenExpires: new Date(Date.now() + CO_MANAGER_LINK_TTL_MS),
+        },
+    });
+    if (count !== 1) throw new NotFoundError("Co-manager not found");
     return rawToken;
 }
 

@@ -57,7 +57,7 @@ ${blogLines}
 
 **Three-State Voting**: Players vote Yes (available and want to play), If-Needed (available but not preferred), or No (unavailable). If-Needed votes count toward the viability check. When the organizer finalizes, Yes voters are seated first (earliest vote first, up to the maximum), and If-Needed voters are seated only when Yes voters alone fall short of the minimum; everyone else goes to a waitlist that is promoted automatically when a seat opens.
 
-**Accountless Design**: No user accounts exist. Creating an event stores its admin token in an HTTP-only cookie in the organizer's browser (API callers receive the token in the create response). Participants need no credentials: a signed per-event cookie lets the browser that cast a vote edit it later. Optionally, anyone can link Telegram or Discord to sign in on other devices (Telegram: send /start login to the bot in a private chat for a 15-minute login link). Events are private by default, accessible only via the unique, unguessable slug URL.
+**Accountless Design**: No user accounts exist. Creating an event stores its admin token in an HTTP-only cookie in the organizer's browser (API callers receive the token in the create response). The organizer can add up to five co-managers, each with their own admin link that can be reissued or removed on its own. Participants need no credentials: a signed per-event cookie lets the browser that cast a vote edit it later. Optionally, anyone can link Telegram or Discord to sign in on other devices (Telegram: send /start login to the bot in a private chat for a 15-minute login link). Events are private by default, accessible only via the unique, unguessable slug URL.
 
 **Campaign Mode**: Groups multi-session events so organizers can find a run of viable dates (e.g., three consecutive Saturdays) rather than scheduling one session at a time.
 
@@ -68,7 +68,7 @@ ${blogLines}
 ## API for Integrations
 
 - \`POST /api/event\` creates an event: title up to 120 characters, description up to 2000, 1 to 500 slots (each \`startTime\` before \`endTime\`), minPlayers 1 to 100, maxPlayers empty or at least minPlayers, a real IANA timezone. The response includes the slug and the admin token.
-- Event admin routes accept the admin token as \`Authorization: Bearer <adminToken>\` (or \`x-admin-token\`). Non-admin callers get 403. Errors are JSON \`{ "error", "code" }\`.
+- Event admin routes accept the admin token as \`Authorization: Bearer <adminToken>\` (or \`x-admin-token\`). A co-manager's own token is accepted the same way for its own event; actions that change the original manager's credentials or linked account are owner-only and return 403 to it. Non-admin callers get 403. Errors are JSON \`{ "error", "code" }\`.
 - Pass a \`fromUrl\` (public \`https\` only) at creation to receive \`CREATED\`, \`FINALIZED\` and \`CANCELLED\` webhooks. Each delivery carries \`X-Tabletop-Signature\` (sha256 HMAC of the raw body), \`X-Tabletop-Event-Id\` and \`X-Webhook-Id\`; failures are retried with backoff and marked failed after 12 attempts.
 - Full reference: https://github.com/mels0n/tabletop_scheduler/blob/main/docs/reference/ApiReference.md
 

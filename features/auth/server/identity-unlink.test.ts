@@ -8,6 +8,7 @@ vi.mock('@/shared/lib/prisma');
 
 const mockPrisma = prisma as unknown as {
     event: { updateMany: ReturnType<typeof vi.fn> },
+    eventCoManager: { updateMany: ReturnType<typeof vi.fn> },
     participant: { updateMany: ReturnType<typeof vi.fn> },
     loginToken: { deleteMany: ReturnType<typeof vi.fn> },
     dmPreference: { deleteMany: ReturnType<typeof vi.fn> },
@@ -53,6 +54,32 @@ describe('unlinkPlatformEverywhere', () => {
         expect(mockCookieStore.delete).toHaveBeenCalledWith('tabletop_user_discord_name');
     });
 
+    it('wipes the linked Discord account from co-manager rows, never the owner slot via that table', async () => {
+        mockCookieStore.get.mockImplementation((name: string) =>
+            name === 'tabletop_user_discord_id' ? { value: signValue('identity:discord', 'discord-42') } : undefined
+        );
+
+        await unlinkPlatformEverywhere('discord');
+
+        expect(mockPrisma.eventCoManager.updateMany).toHaveBeenCalledWith({
+            where: { discordId: 'discord-42' },
+            data: { discordId: null, discordUsername: null },
+        });
+    });
+
+    it('wipes the linked Telegram chat from co-manager rows', async () => {
+        mockCookieStore.get.mockImplementation((name: string) =>
+            name === 'tabletop_user_chat_id' ? { value: signValue('identity:telegram', '777') } : undefined
+        );
+
+        await unlinkPlatformEverywhere('telegram');
+
+        expect(mockPrisma.eventCoManager.updateMany).toHaveBeenCalledWith({
+            where: { chatId: '777' },
+            data: { chatId: null, telegramHandle: null },
+        });
+    });
+
     it('deletes only the Discord DM preference row, not the Telegram one', async () => {
         mockCookieStore.get.mockImplementation((name: string) =>
             name === 'tabletop_user_discord_id' ? { value: signValue('identity:discord', 'discord-42') } : undefined
@@ -73,6 +100,7 @@ describe('unlinkPlatformEverywhere', () => {
         const tx = {
             participant: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
             event: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+            eventCoManager: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
             loginToken: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
             dmPreference: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
         };
@@ -82,6 +110,7 @@ describe('unlinkPlatformEverywhere', () => {
 
         expect(tx.participant.updateMany).toHaveBeenCalled();
         expect(tx.event.updateMany).toHaveBeenCalled();
+        expect(tx.eventCoManager.updateMany).toHaveBeenCalled();
         expect(tx.loginToken.deleteMany).toHaveBeenCalled();
         expect(tx.dmPreference.deleteMany).toHaveBeenCalled();
         expect(mockPrisma.participant.updateMany).not.toHaveBeenCalled();

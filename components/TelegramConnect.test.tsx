@@ -133,3 +133,68 @@ describe('TelegramConnect: bot avatar', () => {
         expect(container.querySelector('img')).toBeNull();
     });
 });
+
+describe('TelegramConnect: co-manager view (ADR 0006)', () => {
+    afterEach(() => cleanup());
+
+    const noOwnerControls = () => {
+        expect(screen.queryByText(/Manager Recovery/)).toBeNull();
+        expect(screen.queryByRole('button', { name: /Register for Magic Links/ })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Send Magic Link (Telegram DM)' })).toBeNull();
+        expect(screen.queryByText(/Identity verified/i)).toBeNull();
+    };
+
+    it('keeps the group connect flow and hides owner recovery in the setup state', () => {
+        render(
+            <TelegramConnect
+                slug="evt" botUsername="bot" hasChatId={false} initialHandle={null} hasManagerChatId={true}
+                viewerRole="co-manager"
+            />,
+        );
+        expect(screen.getByText('Connect Telegram Group')).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Yes, it is' })).toBeTruthy();
+        noOwnerControls();
+    });
+
+    it('shows a connected group without the owner handle or a manage panel', () => {
+        render(
+            <TelegramConnect
+                slug="evt" botUsername="bot" hasChatId={true} initialHandle="@owner" hasManagerChatId={true}
+                viewerRole="co-manager"
+            />,
+        );
+        expect(screen.getByText('connected')).toBeTruthy();
+        expect(screen.queryByText('@owner')).toBeNull();
+        expect(screen.queryByRole('button', { name: /manage/ })).toBeNull();
+        noOwnerControls();
+    });
+
+    it('does not poll the owner manager status for a co-manager', async () => {
+        vi.useFakeTimers();
+        try {
+            vi.mocked(checkEventStatus).mockReset();
+            vi.mocked(checkManagerStatus).mockReset();
+            vi.mocked(checkEventStatus).mockResolvedValue({ hasTelegramChatId: false } as never);
+            render(
+                <TelegramConnect
+                    slug="evt" botUsername="bot" hasChatId={false} initialHandle={null} hasManagerChatId={false}
+                    viewerRole="co-manager"
+                />,
+            );
+            await act(async () => {
+                fireEvent.click(screen.getByRole('button', { name: 'Yes, it is' }));
+            });
+            await vi.advanceTimersByTimeAsync(3000);
+            expect(checkEventStatus).toHaveBeenCalled();
+            expect(checkManagerStatus).not.toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('still shows the owner every control by default', () => {
+        render(<TelegramConnect slug="evt" botUsername="bot" hasChatId={false} initialHandle={null} hasManagerChatId={false} />);
+        expect(screen.getByText('Telegram Manager Recovery')).toBeTruthy();
+        expect(screen.getByRole('button', { name: /Register for Magic Links/ })).toBeTruthy();
+    });
+});

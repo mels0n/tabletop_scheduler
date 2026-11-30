@@ -5,6 +5,7 @@ import { CalendarPlus, Mail, Download, Home, MapPin, Ban } from "lucide-react";
 import { checkSlotQuorum } from "@/shared/lib/quorum";
 import { CopyLinkButton } from "@/components/CopyLinkButton";
 import { ManagerControls } from "@/components/ManagerControls";
+import { ManagersCard } from "@/components/ManagersCard";
 import { HistoryTracker } from "@/components/HistoryTracker";
 import { ClientDate, ClientTimezone } from "@/components/ClientDate";
 import { FinalizeEventModal } from "./FinalizeEventModal";
@@ -18,7 +19,7 @@ import { ManageParticipants } from "@/components/ManageParticipants";
 import { ManageSlots } from "@/components/ManageSlots";
 import { SyncBadge } from "@/components/SyncBadge";
 import { googleCalendarUrl, outlookCalendarUrl } from "@/shared/lib/calendar";
-import { toManageParticipant } from "@/features/event-management";
+import { MAX_CO_MANAGERS, toManageParticipant } from "@/features/event-management";
 import { loadManagePage } from "./load";
 
 /**
@@ -27,7 +28,20 @@ import { loadManagePage } from "./load";
  */
 interface PageProps {
     params: Promise<{ slug: string }>;
+    searchParams: Promise<{ notice?: string; error?: string }>;
 }
+
+/** One-line banners for the redirects that land on this page with `?notice=` or `?error=`. */
+const PAGE_MESSAGES: Record<string, { text: string; tone: "info" | "error" }> = {
+    "already-owner": {
+        text: "You are signed in as the original manager, so that co-manager link was not applied to this browser.",
+        tone: "info",
+    },
+    discord_link_failed: {
+        text: "Could not link that Discord account. It may already be linked to another co-manager of this event.",
+        tone: "error",
+    },
+};
 
 /**
  * @component ManageEventPage
@@ -46,6 +60,8 @@ interface PageProps {
  */
 export default async function ManageEventPage(props: PageProps) {
     const params = await props.params;
+    const query = await props.searchParams;
+    const message = PAGE_MESSAGES[query.notice ?? query.error ?? ""];
     // Security: Verify Admin Access Server-Side
     // Middleware only checks for cookie presence, not validity.
     const data = await loadManagePage(params.slug);
@@ -53,7 +69,7 @@ export default async function ManageEventPage(props: PageProps) {
         redirect(`/e/${params.slug}?action=login`);
     }
 
-    const { event, botUsername } = data;
+    const { event, botUsername, coManagers, viewerRole, viewerCoManagerId } = data;
     const discordOAuthEnabled = isDiscordOAuthConfigured();
     if (!event) {
         notFound();
@@ -237,6 +253,14 @@ export default async function ManageEventPage(props: PageProps) {
     return (
         <div className="min-h-screen bg-ink text-parchment p-6 md:p-12">
             <div className="max-w-6xl mx-auto">
+                {message && (
+                    <p
+                        role="status"
+                        className={`mb-6 p-3 rounded-control border text-sm ${message.tone === "error" ? "border-no text-no" : "border-line-strong text-parchment-2"}`}
+                    >
+                        {message.text}
+                    </p>
+                )}
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 items-start">
 
                     {/* LEFT COLUMN */}
@@ -260,6 +284,7 @@ export default async function ManageEventPage(props: PageProps) {
                             {/* Manager sync status: which platform(s) this manager record can
                                 recover a login link through, independent of participant sync
                                 badges shown on the profile page. */}
+                            {viewerRole === "owner" && (
                             <div className="flex flex-wrap items-center gap-1.5 mt-3">
                                 {event.managerChatId && <SyncBadge variant="telegram" />}
                                 {event.managerDiscordId && <SyncBadge variant="discord" />}
@@ -270,9 +295,25 @@ export default async function ManageEventPage(props: PageProps) {
                                     </span>
                                 )}
                             </div>
+                            )}
                         </div>
 
                         <HistoryTracker slug={event.slug} title={event.title} />
+
+                        {/* Managers: the original manager plus up to MAX_CO_MANAGERS co-managers */}
+                        <div className="space-y-3">
+                            <SidebarLabel>Managers</SidebarLabel>
+                            <ManagersCard
+                                slug={event.slug}
+                                ownerHasTelegram={!!event.managerChatId}
+                                ownerHasDiscord={!!event.managerDiscordId}
+                                coManagers={coManagers}
+                                viewerRole={viewerRole}
+                                viewerCoManagerId={viewerCoManagerId}
+                                maxCoManagers={MAX_CO_MANAGERS}
+                                discordOAuthEnabled={discordOAuthEnabled}
+                            />
+                        </div>
 
                         {/* Notifications */}
                         <div className="space-y-3">
@@ -282,16 +323,18 @@ export default async function ManageEventPage(props: PageProps) {
                                 botUsername={botUsername || 'TabletopSchedulerBot'}
                                 initialTelegramLink={event.telegramLink}
                                 hasChatId={!!event.telegramChatId}
-                                initialHandle={event.managerTelegram}
-                                hasManagerChatId={!!event.managerChatId}
+                                initialHandle={viewerRole === 'owner' ? event.managerTelegram : null}
+                                hasManagerChatId={viewerRole === 'owner' && !!event.managerChatId}
+                                viewerRole={viewerRole}
                             />
                             <DiscordConnect
                                 slug={event.slug}
                                 hasChannel={!!event.discordChannelId}
                                 guildId={event.discordGuildId}
                                 channelId={event.discordChannelId}
-                                hasManagerDiscordId={!!event.managerDiscordId}
+                                hasManagerDiscordId={viewerRole === 'owner' && !!event.managerDiscordId}
                                 oauthEnabled={discordOAuthEnabled}
+                                viewerRole={viewerRole}
                             />
                         </div>
 

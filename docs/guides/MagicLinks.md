@@ -65,6 +65,20 @@ The admin token itself is never changed or re-sent, so asking for a link can nev
 
 This only works if a Telegram or Discord account was registered as the manager (step 1 of the previous section, or creating the event while your browser was already synced). Without one there is nowhere to send a link, and the event can only be managed through its original manage link.
 
+## 4. Co-managers
+*Best for: sharing the work of running an event with up to five other people.*
+
+The **Managers** card on the manage page lists the original manager and every co-manager.
+
+1.  **Add a co-manager.** Type a name (1 to 40 characters, a label only managers see) and click **Add**. The page shows that person's own admin link once. Copy it and send it to them privately: whoever opens it can manage the event.
+2.  **Each co-manager has their own link.** Opening it signs that browser in as a co-manager (a browser already signed in as the original manager keeps that sign-in and shows a notice). The card shows who added each person. **Reissue link** gives a co-manager a new link, stops their old one and disconnects their linked Telegram and Discord (they link again after opening the new link). It is available to the original manager, to the co-manager themselves, and to whoever added them. **Remove** takes access away at once and also removes everyone that person added. Neither affects the original manager.
+3.  **What co-managers can do.** Everything on the manage page (edit the event, slots and participants, finalize, cancel or delete, reminders, connect a group or channel, and add or remove other co-managers) except what affects the original manager. Only the original manager can replace their own admin link, send themselves a login link, or change the Telegram or Discord account registered as manager. The owner-only recovery controls are hidden from co-managers on the manage page; connecting a group or channel stays available to everyone. Nobody can remove the original manager.
+4.  **Leaving.** A co-manager can remove themselves from the card. The row marked **You** is theirs.
+5.  **Link your own account.** On their own row, a co-manager can click **Link Telegram** (it opens the bot, which confirms in the chat) or **Link Discord** (a Discord sign-in that asks for nothing beyond your username). A linked account shows as a badge on the row, and **Unlink** removes it again. A linked account does two things: you get the same direct messages the original manager gets (such as the quorum alerts), and you can recover a lost link.
+6.  **Lost your co-manager link?** If you linked Telegram or Discord, open the event page, choose **Lost Manager Link?**, and type the handle of the account you linked. A login link (valid for 15 minutes) and the manage page address are sent to that account's DMs. Your existing link keeps working, and the original manager's link is never changed by this. If you never linked an account, ask the original manager or whoever added you to reissue your link.
+
+An event can have at most five co-managers. Remove one to add another. See [ADR 0006](../adr/0006-co-managers.md) for why it works this way.
+
 ---
 
 **Security Note**: Login links are valid for **15 minutes**. Opening the same link again within that window still works, which keeps chat-app link previews from using it up before you click. Do not share them.

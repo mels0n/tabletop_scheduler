@@ -55,3 +55,13 @@ export class ConfigError extends AppError {
         super(message, 500, "config");
     }
 }
+
+/**
+ * True for a Prisma unique-constraint failure (P2002). Duck-typed so it works across duplicated
+ * Prisma client bundles and with the test mock.
+ */
+export function isUniqueViolation(err: unknown): boolean {
+    return typeof err === "object" && err !== null
+        && (err as { name?: unknown }).name === "PrismaClientKnownRequestError"
+        && (err as { code?: unknown }).code === "P2002";
+}

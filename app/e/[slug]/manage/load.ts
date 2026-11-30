@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import prisma from "@/shared/lib/prisma";
-import { verifyEventAdmin } from "@/features/auth";
+import { resolveEventAccess } from "@/features/auth";
+import { coManagerSelect, toCoManagerDtos, type CoManagerDto } from "@/features/event-management";
 import { getBotUsername } from "@/features/telegram";
 import { getServerConfig } from "@/shared/config/server";
 
@@ -70,20 +71,43 @@ export const manageEventSelect = {
 
 export type ManageEventRow = Prisma.EventGetPayload<{ select: typeof manageEventSelect }>;
 
+export type ViewerRole = "owner" | "co-manager";
+
 export type ManagePageData =
     | { isAdmin: false }
-    | { isAdmin: true; event: ManageEventRow | null; botUsername: string };
+    | {
+        isAdmin: true;
+        event: ManageEventRow | null;
+        botUsername: string;
+        /** Co-managers as DTOs (never the token hash or platform ids). */
+        coManagers: CoManagerDto[];
+        viewerRole: ViewerRole;
+        /** The viewer's own co-manager id, or null for the owner. */
+        viewerCoManagerId: string | null;
+    };
 
 /**
- * Runs the admin check, the event query and the bot-name lookup concurrently. The event is
+ * Runs the admin check, the event query, the bot-name lookup and the co-manager list concurrently. The event is
  * discarded unless the caller is an admin, so a non-admin never receives event data.
  */
 export async function loadManagePage(slug: string): Promise<ManagePageData> {
-    const [isAdmin, event, botName] = await Promise.all([
-        verifyEventAdmin(slug),
+    const [access, event, botName, coManagerRows] = await Promise.all([
+        resolveEventAccess(slug),
         prisma.event.findUnique({ where: { slug }, select: manageEventSelect }),
         getBotUsername(getServerConfig().telegram.token),
+        prisma.eventCoManager.findMany({
+            where: { event: { slug } },
+            select: coManagerSelect,
+            orderBy: { createdAt: 'asc' },
+        }),
     ]);
-    if (!isAdmin) return { isAdmin: false };
-    return { isAdmin: true, event, botUsername: botName || 'TabletopSchedulerBot' };
+    if (!access) return { isAdmin: false };
+    return {
+        isAdmin: true,
+        event,
+        botUsername: botName || 'TabletopSchedulerBot',
+        coManagers: toCoManagerDtos(coManagerRows ?? [], access),
+        viewerRole: access.role,
+        viewerCoManagerId: access.role === "co-manager" ? access.coManagerId : null,
+    };
 }

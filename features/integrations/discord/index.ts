@@ -25,13 +25,14 @@ export {
     safeReturnTo,
     encodeOAuthState,
     parseOAuthState,
+    parseOAuthIntent,
     nonceMatches,
     manageSlugFrom,
     isDiscordSnowflake,
     guildCookieName,
     guildGrantPurpose,
 } from "./model/oauth-state";
-export type { OAuthFlow, OAuthState } from "./model/oauth-state";
+export type { OAuthFlow, OAuthIntent, OAuthState } from "./model/oauth-state";
 export { isDiscordOAuthConfigured } from "./model/oauth-config";
 export {
     recoverDiscordManagerLink,

@@ -27,6 +27,10 @@ vi.mock('@/features/auth/server/verify', async () => {
         requireEventAdmin: async (slug: string) => {
             if (!(await verifyEventAdmin(slug))) throw new ForbiddenError();
         },
+        verifyEventOwner: verifyEventAdmin,
+        requireEventOwner: async (slug: string) => {
+            if (!(await verifyEventAdmin(slug))) throw new ForbiddenError();
+        },
     };
 });
 

@@ -4,7 +4,7 @@ import { after } from "next/server";
 import { z } from "zod";
 import prisma from "@/shared/lib/prisma";
 import Logger from "@/shared/lib/logger";
-import { verifyEventAdmin } from "@/features/auth/server/verify";
+import { verifyEventAdmin, verifyEventOwner } from "@/features/auth/server/verify";
 import { normalizeHandle, formatHandle } from "@/shared/lib/handle";
 import { escapeHtml, escapeDiscordMarkdown } from "@/shared/lib/escape";
 // Allowed session reminder lead times (2 hours, 1 day, 2 days), shared with the manage page.
@@ -25,7 +25,7 @@ const isSlug = (slug: unknown): boolean => slugParam.safeParse(slug).success;
 
 /**
  * Checks the manager's connection status (Telegram linkage). Public callers get only the
- * boolean; the manager's handle is returned to the event admin alone.
+ * boolean; the manager's handle is returned to the event owner alone, never a co-manager.
  */
 export async function checkManagerStatus(slug: string): Promise<{ hasManagerChatId: boolean; handle?: string | null }> {
     if (!isSlug(slug)) return { hasManagerChatId: false };
@@ -35,7 +35,7 @@ export async function checkManagerStatus(slug: string): Promise<{ hasManagerChat
     });
 
     const status = { hasManagerChatId: !!event?.managerChatId };
-    if (!event || !(await verifyEventAdmin(slug))) return status;
+    if (!event || !(await verifyEventOwner(slug))) return status;
     return { ...status, handle: event.managerTelegram };
 }
 
@@ -55,11 +55,12 @@ export async function checkEventStatus(slug: string) {
 }
 
 /**
- * Updates the manager's Telegram handle.
+ * Updates the manager's Telegram handle. Owner only: it is the original manager's recovery
+ * identity, which a co-manager must not be able to change.
  */
 export async function updateManagerHandle(slug: string, handle: string) {
     if (!isSlug(slug) || !handleParam.safeParse(handle).success) return { error: INVALID_REQUEST };
-    if (!(await verifyEventAdmin(slug))) return { error: "Unauthorized" };
+    if (!(await verifyEventOwner(slug))) return { error: "Unauthorized" };
 
     // Canonicalize: accept the handle with or without '@' and store it '@'-less
     // (lowercased), matching every other write path. Display code re-adds one '@'.

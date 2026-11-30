@@ -11,6 +11,17 @@ export const prisma = {
         delete: vi.fn(),
         count: vi.fn(),
     },
+    eventCoManager: {
+        findFirst: vi.fn(),
+        findUnique: vi.fn(),
+        findMany: vi.fn(),
+        create: vi.fn(),
+        update: vi.fn(),
+        updateMany: vi.fn(),
+        delete: vi.fn(),
+        deleteMany: vi.fn(),
+        count: vi.fn(),
+    },
     participant: {
         findUnique: vi.fn(),
         findFirst: vi.fn(),

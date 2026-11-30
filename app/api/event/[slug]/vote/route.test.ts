@@ -11,10 +11,11 @@ import { broadcastToEvent } from '@/features/notifications';
 import { createTxStub } from '@/shared/lib/__mocks__/prisma';
 
 vi.mock('@/shared/lib/prisma');
-vi.mock('@/features/notifications', () => ({
+// Only the transport is mocked: the real recipient list, per-recipient results and merged delivery result run.
+vi.mock('@/features/notifications/server/deliver', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/features/notifications/server/deliver')>()),
     sendDirectMessage: vi.fn(),
     broadcastToEvent: vi.fn(),
-    isDelivered: (r: any) => r.telegram.status === 'sent' || r.discord.status === 'sent',
 }));
 vi.mock('@/shared/lib/quorum', () => ({
     checkEventQuorum: vi.fn(),
@@ -309,6 +310,159 @@ describe('POST /api/event/[slug]/vote - manager quorum alerts', () => {
         expect(mockSend.mock.calls[0][0]).toEqual({ telegramChatId: null, discordUserId: 'd-mgr' });
         expect(mockSend.mock.calls[0][1].html).toContain('Viable Quorum Reached');
         expect(mockEventUpdate).toHaveBeenCalledWith({ where: { id: 1 }, data: { quorumViableNotified: true } });
+    });
+
+    it('also DMs each linked co-manager, once per distinct account', async () => {
+        mockPrisma.event.findUnique.mockResolvedValue({
+            ...baseEvent,
+            title: 'Game Night',
+            managerChatId: '55',
+            coManagers: [
+                { chatId: '55', discordId: null }, // same Telegram chat as the owner: no second message
+                { chatId: '66', discordId: 'd-co' },
+                { chatId: '66', discordId: 'd-co2' }, // same chat as the co-manager above: Discord only
+            ],
+        });
+        mockSend.mockResolvedValue({ telegram: sent, discord: notLinked });
+
+        await POST(mockRequest(body), { params: Promise.resolve({ slug: '1' }) });
+        await flushAfter();
+
+        expect(mockSend.mock.calls.map((c: any[]) => c[0])).toEqual([
+            { telegramChatId: '55', discordUserId: null },
+            { telegramChatId: '66', discordUserId: 'd-co' },
+            { telegramChatId: null, discordUserId: 'd-co2' },
+        ]);
+        expect(mockEventUpdate).toHaveBeenCalledWith({ where: { id: 1 }, data: { quorumViableNotified: true } });
+    });
+
+    it('DMs a co-manager when the owner has no linked account', async () => {
+        mockPrisma.event.findUnique.mockResolvedValue({
+            ...baseEvent,
+            title: 'Game Night',
+            coManagers: [{ chatId: null, discordId: 'd-co' }],
+        });
+        mockSend.mockResolvedValue({ telegram: notLinked, discord: sent });
+
+        await POST(mockRequest(body), { params: Promise.resolve({ slug: '1' }) });
+        await flushAfter();
+
+        expect(mockSend).toHaveBeenCalledTimes(1);
+        expect(mockSend.mock.calls[0][0]).toEqual({ telegramChatId: null, discordUserId: 'd-co' });
+        // The owner has no reachable platform at all, so the co-manager's DM delivers, which settles the flag.
+        expect(mockEventUpdate).toHaveBeenCalledWith({ where: { id: 1 }, data: { quorumViableNotified: true } });
+    });
+
+    describe('a flag settles once any manager received the alert', () => {
+        const withCoManager = () =>
+            mockPrisma.event.findUnique.mockResolvedValue({
+                ...baseEvent,
+                title: 'Game Night',
+                managerChatId: '55',
+                coManagers: [{ chatId: '66', discordId: null }],
+            });
+        const byChat = (owner: unknown, co: unknown) => (target: { telegramChatId: string | null }) =>
+            Promise.resolve(target.telegramChatId === '55' ? owner : co);
+        const result = (telegram: unknown) => ({ telegram, discord: notLinked });
+
+        it('sets the flag when the owner DM failed but a co-manager got it', async () => {
+            withCoManager();
+            mockSend.mockImplementation(byChat(result(failed), result(sent)));
+
+            await POST(mockRequest(body), { params: Promise.resolve({ slug: '1' }) });
+            await flushAfter();
+
+            expect(mockSend).toHaveBeenCalledTimes(2);
+            expect(mockEventUpdate).toHaveBeenCalledWith({ where: { id: 1 }, data: { quorumViableNotified: true } });
+        });
+
+        it('leaves the flag unset when nobody received it', async () => {
+            withCoManager();
+            mockSend.mockImplementation(byChat(result(failed), result(failed)));
+
+            await POST(mockRequest(body), { params: Promise.resolve({ slug: '1' }) });
+            await flushAfter();
+
+            expect(mockEventUpdate).not.toHaveBeenCalled();
+        });
+
+        it('sets the flag when the owner DM was delivered, whatever happened to the co-manager', async () => {
+            withCoManager();
+            mockSend.mockImplementation(byChat(result(sent), result(failed)));
+
+            await POST(mockRequest(body), { params: Promise.resolve({ slug: '1' }) });
+            await flushAfter();
+
+            expect(mockEventUpdate).toHaveBeenCalledWith({ where: { id: 1 }, data: { quorumViableNotified: true } });
+        });
+
+        it('sets the flag when the owner opted out of DMs and a co-manager got it', async () => {
+            withCoManager();
+            mockSend.mockImplementation(byChat(result({ status: 'skipped', reason: 'opted_out' }), result(sent)));
+
+            await POST(mockRequest(body), { params: Promise.resolve({ slug: '1' }) });
+            await flushAfter();
+
+            expect(mockEventUpdate).toHaveBeenCalledWith({ where: { id: 1 }, data: { quorumViableNotified: true } });
+        });
+
+        it('leaves both perfect-match flags unset when the owner and the co-manager DMs both failed', async () => {
+            withCoManager();
+            mockQuorum.mockReturnValue({ perfect: true, viable: true });
+            mockSend.mockImplementation(byChat(result(failed), result(failed)));
+
+            await POST(mockRequest(body), { params: Promise.resolve({ slug: '1' }) });
+            await flushAfter();
+
+            expect(mockEventUpdate).not.toHaveBeenCalled();
+        });
+
+        it('leaves the flags unset when the owner opted out and the co-manager DM failed', async () => {
+            withCoManager();
+            mockQuorum.mockReturnValue({ perfect: true, viable: true });
+            mockSend.mockImplementation(byChat(result({ status: 'skipped', reason: 'opted_out' }), result(failed)));
+
+            await POST(mockRequest(body), { params: Promise.resolve({ slug: '1' }) });
+            await flushAfter();
+
+            expect(mockEventUpdate).not.toHaveBeenCalled();
+        });
+
+        it('leaves the flags unset when every manager opted out, and sends nothing', async () => {
+            withCoManager();
+            mockQuorum.mockReturnValue({ perfect: true, viable: true });
+            const optedOut = result({ status: 'skipped', reason: 'opted_out' });
+            mockSend.mockImplementation(byChat(optedOut, optedOut));
+
+            await POST(mockRequest(body), { params: Promise.resolve({ slug: '1' }) });
+            await flushAfter();
+
+            expect(mockEventUpdate).not.toHaveBeenCalled();
+            // Every attempt was an opt-out skip, so no outcome was ever "sent".
+            const outcomes = await Promise.all(mockSend.mock.results.map((r: any) => r.value));
+            expect(outcomes.some((o: any) => o.telegram.status === 'sent' || o.discord.status === 'sent')).toBe(false);
+        });
+
+        it('sets both perfect-match flags when the owner DM failed but a co-manager got it', async () => {
+            withCoManager();
+            mockQuorum.mockReturnValue({ perfect: true, viable: true });
+            mockSend.mockImplementation(byChat(result(failed), result(sent)));
+
+            await POST(mockRequest(body), { params: Promise.resolve({ slug: '1' }) });
+            await flushAfter();
+
+            expect(mockEventUpdate).toHaveBeenCalledWith({ where: { id: 1 }, data: { quorumPerfectNotified: true, quorumViableNotified: true } });
+        });
+    });
+
+    it('selects the co-manager contact fields with the event', async () => {
+        mockPrisma.event.findUnique.mockResolvedValue({ ...baseEvent, title: 'Game Night', managerDiscordId: 'd-mgr' });
+        mockSend.mockResolvedValue({ telegram: notLinked, discord: sent });
+
+        await POST(mockRequest(body), { params: Promise.resolve({ slug: '1' }) });
+
+        const selects = mockPrisma.event.findUnique.mock.calls.map((c: any[]) => c[0]?.select).filter(Boolean);
+        expect(selects.some((sel: any) => sel.coManagers?.select?.chatId && sel.coManagers?.select?.discordId)).toBe(true);
     });
 
     it('sets both flags on perfect quorum for a Discord-only manager', async () => {

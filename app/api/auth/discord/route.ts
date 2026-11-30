@@ -7,6 +7,7 @@ import {
     OAUTH_NONCE_MAX_AGE,
     encodeOAuthState,
     newOAuthNonce,
+    parseOAuthIntent,
     safeReturnTo,
 } from "@/features/integrations/discord";
 
@@ -30,6 +31,8 @@ export async function GET(req: Request) {
     const baseUrl = getBaseUrl();
     const returnTo = safeReturnTo(searchParams.get("returnTo") ?? "/", baseUrl);
     const flow = searchParams.get("flow") === "connect" ? "connect" : "login";
+    // Only the login flow carries an intent, and only the known value survives.
+    const intent = flow === "login" ? parseOAuthIntent(searchParams.get("intent")) : undefined;
 
     const clientId = getServerConfig().discord.appId ?? undefined;
     if (!clientId) {
@@ -43,7 +46,7 @@ export async function GET(req: Request) {
         client_id: clientId,
         redirect_uri: redirectUri,
         response_type: "code",
-        state: encodeOAuthState({ nonce, flow, returnTo }),
+        state: encodeOAuthState({ nonce, flow, returnTo, ...(intent ? { intent } : {}) }),
     });
 
     if (flow === "connect") {

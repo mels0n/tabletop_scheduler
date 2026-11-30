@@ -64,18 +64,37 @@ async function readAdminTokenHeader(): Promise<string | undefined> {
     return headerStore.get("x-admin-token")?.trim() || undefined;
 }
 
+/** What a request that passed the admin check is: the original manager, or a co-manager. */
+export type AdminAccess = { role: "owner" } | { role: "co-manager"; coManagerId: string };
+
 /**
- * Whether the current request may manage the event `slug`. Admin if any of:
+ * The co-manager of event `eventId` whose admin link token is `token`, or null. Looked up by the
+ * token's hash (the column is unique) and scoped to the event, so another event's co-manager
+ * token never matches. A revoked co-manager has no row, so its token matches nothing.
+ */
+export async function findCoManagerByToken(eventId: number, token: string): Promise<{ id: string } | null> {
+    if (!token) return null;
+    const row = await prisma.eventCoManager.findFirst({
+        where: { eventId, tokenHash: hashToken(token) },
+        select: { id: true },
+    });
+    return row ? { id: row.id } : null;
+}
+
+/**
+ * Resolves how the current request may manage the event `slug`, or false. Owner if any of:
  * - the `tabletop_admin_<slug>` cookie holds the raw token whose hash is `adminToken` (or, for a
  *   legacy plaintext row, the token itself, which is then upgraded to its hash),
  * - an `Authorization: Bearer <token>` or `x-admin-token: <token>` header holds that raw token,
  *   checked exactly like the cookie (same hash compare, same legacy upgrade; the stored hash
  *   itself is never accepted), so integrations can call admin routes without a browser, or
  * - a signed identity cookie (see `shared/lib/session.ts`) matches the event's manager.
- * Unsigned identity cookies are ignored. The token is scoped to its own event: another event's
- * admin token never matches.
+ * Failing those, co-manager if the same cookie or header token hashes to one of THIS event's
+ * `EventCoManager` rows, or a signed identity matches a co-manager row's chat or Discord id.
+ * The owner checks run first and are unchanged. Unsigned identity cookies are ignored. A token
+ * is scoped to its own event: another event's token never matches.
  */
-export async function verifyEventAdmin(slug: string): Promise<boolean> {
+export async function resolveEventAccess(slug: string): Promise<AdminAccess | false> {
     const cookieStore = await cookies();
     const cookieToken = cookieStore.get(`tabletop_admin_${slug}`)?.value;
     const headerToken = await readAdminTokenHeader();
@@ -85,24 +104,66 @@ export async function verifyEventAdmin(slug: string): Promise<boolean> {
 
     const event = await prisma.event.findUnique({
         where: { slug },
-        select: { adminToken: true, managerChatId: true, managerDiscordId: true },
+        select: { id: true, adminToken: true, managerChatId: true, managerDiscordId: true },
     });
     if (!event) return false;
 
     for (const token of [cookieToken, headerToken]) {
         if (token && isAdminToken(token, event.adminToken)) {
             await upgradeLegacyAdminToken(slug, token, event.adminToken);
-            return true;
+            return { role: "owner" };
         }
     }
-    if (chatId && event.managerChatId === chatId) return true;
-    if (discordId && event.managerDiscordId === discordId) return true;
+    if (chatId && event.managerChatId === chatId) return { role: "owner" };
+    if (discordId && event.managerDiscordId === discordId) return { role: "owner" };
+
+    for (const token of [cookieToken, headerToken]) {
+        const coManager = token ? await findCoManagerByToken(event.id, token) : null;
+        if (coManager) return { role: "co-manager", coManagerId: coManager.id };
+    }
+    const identities = [
+        ...(chatId ? [{ chatId }] : []),
+        ...(discordId ? [{ discordId }] : []),
+    ];
+    if (identities.length > 0) {
+        const coManager = await prisma.eventCoManager.findFirst({
+            where: { eventId: event.id, OR: identities },
+            orderBy: { createdAt: "asc" },
+            select: { id: true },
+        });
+        if (coManager) return { role: "co-manager", coManagerId: coManager.id };
+    }
     return false;
+}
+
+/**
+ * Whether the current request may manage the event `slug`, as the owner or a co-manager (see
+ * `resolveEventAccess`). Use `resolveEventAccess` or `requireEventOwner` when the role matters.
+ */
+export async function verifyEventAdmin(slug: string): Promise<boolean> {
+    return (await resolveEventAccess(slug)) !== false;
 }
 
 /** Throws `ForbiddenError` unless the current request is an admin of `slug`. */
 export async function requireEventAdmin(slug: string): Promise<void> {
     if (!(await verifyEventAdmin(slug))) {
+        throw new ForbiddenError();
+    }
+}
+
+/** Whether the current request is the event's original manager (never true for a co-manager). */
+export async function verifyEventOwner(slug: string): Promise<boolean> {
+    const access = await resolveEventAccess(slug);
+    return access !== false && access.role === "owner";
+}
+
+/**
+ * Throws `ForbiddenError` unless the current request is the event's original manager.
+ * For everything that rotates or reveals the owner's credentials or changes the owner's
+ * linked identity: a co-manager must never be able to touch those.
+ */
+export async function requireEventOwner(slug: string): Promise<void> {
+    if (!(await verifyEventOwner(slug))) {
         throw new ForbiddenError();
     }
 }

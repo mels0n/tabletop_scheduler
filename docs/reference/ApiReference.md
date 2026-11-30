@@ -11,7 +11,7 @@ TabletopTime is primarily a user-facing Next.js application, but every interacti
 | Auth | Meaning |
 |------|---------|
 | none | Public. Anyone who knows the URL can call it. |
-| event admin | The caller must be the event's admin: the `tabletop_admin_<slug>` cookie (set by the manage link), an `Authorization: Bearer <adminToken>` header, or a signed identity cookie that matches the event's stored manager. A request that fails this check gets `403`, on every route. |
+| event admin | The caller must be the event's admin: the `tabletop_admin_<slug>` cookie (set by the manage link), an `Authorization: Bearer <adminToken>` header, or a signed identity cookie that matches the event's stored manager. A co-manager's own admin link token works the same way (cookie or header) and passes this check for its own event only; the few actions that change the original manager's credentials or linked account are owner-only and return `403` to a co-manager (see [ADR 0006](../adr/0006-co-managers.md)). A request that fails this check gets `403`, on every route. |
 | cron bearer | `Authorization: Bearer <CRON_SECRET>`. When `CRON_SECRET` is unset, every request is rejected, including loopback ones. The Docker image always generates a secret, so its internal scheduler is unaffected. |
 | Telegram secret token | The `X-Telegram-Bot-Api-Secret-Token` header must match the secret registered with Telegram when the webhook was set. |
 | Ko-fi token | The `verification_token` field inside the Ko-fi payload must match `KOFI_VERIFICATION_TOKEN`. |
@@ -290,9 +290,9 @@ Downloads an iCalendar file for a finalized event. For campaigns, `?slot=<slotId
 **Endpoint:** `GET /api/event/[slug]/auth?token=<token>`
 **Auth:** the token itself
 
-Exchanges the admin token (from the link shown at creation) for the admin cookie.
+Exchanges the admin token (from the link shown at creation, or a co-manager's own link token for this event) for the admin cookie.
 
-**Behavior:** a valid token sets `tabletop_admin_<slug>` and redirects to `/e/<slug>/manage`. It never sets a Telegram or Discord identity cookie: holding the token says nothing about who the event's stored manager is. A missing token redirects to `/e/<slug>`. A wrong token redirects to `/e/<slug>?error=invalid_token`, and an internal failure to `/e/<slug>?error=server_error`. Only the real token works: the stored hash is not accepted as a password. A token from an older release that is still stored in plaintext is accepted and rewritten as its hash.
+**Behavior:** a valid token sets `tabletop_admin_<slug>` and redirects to `/e/<slug>/manage`. A co-manager token of this event is accepted the same way after the owner check; if the browser already holds the original manager's admin cookie, that cookie is kept and the redirect is `/e/<slug>/manage?notice=already-owner`. It never sets a Telegram or Discord identity cookie: holding the token says nothing about who the event's stored manager is. A missing token redirects to `/e/<slug>`. A wrong token redirects to `/e/<slug>?error=invalid_token`, and an internal failure to `/e/<slug>?error=server_error`. Only the real token works: the stored hash is not accepted as a password. A token from an older release that is still stored in plaintext is accepted and rewritten as its hash.
 
 ---
 
@@ -307,10 +307,10 @@ Redeems a login link that a bot sent by direct message. The token is short-lived
 **Behavior:** on success, sets the signed identity cookie (and the display-name cookie) for the Telegram or Discord account the link was issued to and redirects to `/profile?success=logged_in`. Failures redirect to `/profile?error=missing_token`, `invalid_token`, `expired_token`, or `server_error`.
 
 ### Start Discord OAuth
-**Endpoint:** `GET /api/auth/discord?flow=<login|connect>&returnTo=<path>`
+**Endpoint:** `GET /api/auth/discord?flow=<login|connect>&returnTo=<path>&intent=co-manager-link`
 **Auth:** none
 
-Redirects to Discord's authorization page. `flow=login` (the default) asks for the `identify` scope only. `flow=connect` asks for `bot identify` and the bot permissions View Channels, Send Messages, Manage Messages, Embed Links and Read Message History. `returnTo` must be a same-origin path (it must start with a single `/`); anything else falls back to `/`. The request sets a short-lived `tabletop_oauth_nonce` cookie and puts the same nonce in the OAuth `state`.
+Redirects to Discord's authorization page. `flow=login` (the default) asks for the `identify` scope only. `flow=connect` asks for `bot identify` and the bot permissions View Channels, Send Messages, Manage Messages, Embed Links and Read Message History. `returnTo` must be a same-origin path (it must start with a single `/`); anything else falls back to `/`. `intent=co-manager-link` (login flow only, no extra scope) is carried in the OAuth `state`; any other value is dropped. The request sets a short-lived `tabletop_oauth_nonce` cookie and puts the same nonce in the OAuth `state`.
 
 **Response:** a redirect to Discord, or 500 `{ "error": "Missing DISCORD_APP_ID" }` if `DISCORD_APP_ID` is not set.
 
@@ -318,7 +318,7 @@ Redirects to Discord's authorization page. `flow=login` (the default) asks for t
 **Endpoint:** `GET /api/auth/discord/callback?code=...&state=...`
 **Auth:** none (the nonce and Discord's code are the proof)
 
-The redirect target registered in the Discord Developer Portal. The `state` nonce must match the `tabletop_oauth_nonce` cookie, otherwise the request is rejected with 400 `{ "error": "Invalid OAuth state" }`. Both flows set the signed Discord identity cookies. In the `login` flow, if the caller returns to a `/manage` page and is already verified as that event's admin, the Discord account is saved as the event's manager (only when no Discord manager is set). With the bot-add flow, a signed one-hour `tabletop_discord_guild_<slug>` cookie records which server the admin just added the bot to (taken from Discord's token response, never from the query string), and only that server's channels can then be listed or connected. Connecting a channel never changes the event's manager.
+The redirect target registered in the Discord Developer Portal. The `state` nonce must match the `tabletop_oauth_nonce` cookie, otherwise the request is rejected with 400 `{ "error": "Invalid OAuth state" }`. Both flows set the signed Discord identity cookies. In the `login` flow, if the caller returns to a `/manage` page and is already verified as that event's admin, the Discord account is saved as the event's manager (only when no Discord manager is set, and only for the original manager, never for a co-manager). With `intent=co-manager-link`, a caller signed in as a co-manager of that event gets the Discord account saved on their own co-manager row instead, and no event field changes. If that link is refused (not a co-manager, or the account is already linked to another co-manager of the event), the redirect carries `?error=discord_link_failed`. With the bot-add flow, a signed one-hour `tabletop_discord_guild_<slug>` cookie records which server the admin just added the bot to (taken from Discord's token response, never from the query string), and only that server's channels can then be listed or connected. Connecting a channel never changes the event's manager.
 
 **Response:** a redirect to `returnTo`, with an `error` query parameter (`token_failed`, `profile_failed`) on failure. If Discord itself reports an error, the redirect goes to `/?error=discord_auth_failed`.
 

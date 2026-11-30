@@ -29,10 +29,16 @@ interface DiscordConnectProps {
      * recover links are hidden, since each one starts the OAuth flow.
      */
     oauthEnabled: boolean;
+    /**
+     * Who is looking. A co-manager sees the channel connect flow but none of the owner's
+     * Discord recovery controls (ADR 0006). Defaults to the owner.
+     */
+    viewerRole?: "owner" | "co-manager";
 }
 
-export function DiscordConnect({ slug, hasChannel: initialHasChannel, guildId: initialGuildId, channelId: initialChannelId, hasManagerDiscordId, oauthEnabled }: DiscordConnectProps) {
+export function DiscordConnect({ slug, hasChannel: initialHasChannel, guildId: initialGuildId, channelId: initialChannelId, hasManagerDiscordId, oauthEnabled, viewerRole = "owner" }: DiscordConnectProps) {
     const router = useRouter();
+    const isOwner = viewerRole !== "co-manager";
     const pathname = usePathname();
     const searchParams = useSearchParams();
 
@@ -137,7 +143,7 @@ export function DiscordConnect({ slug, hasChannel: initialHasChannel, guildId: i
     // Every setup and recover link starts the OAuth flow. Without it there is nothing to show
     // unless a channel is bound or the manager's Discord account is linked (DM recovery needs
     // only the bot).
-    if (!oauthEnabled && !hasChannel && !hasManagerDiscordId) return null;
+    if (!oauthEnabled && !hasChannel && !(isOwner && hasManagerDiscordId)) return null;
 
     // Compact connected state
     if (hasChannel) {
@@ -154,7 +160,7 @@ export function DiscordConnect({ slug, hasChannel: initialHasChannel, guildId: i
                             <span className="text-xs text-mist font-mono">#{channelName}</span>
                         )}
                         {/* Without OAuth and a linked manager the panel would be empty. */}
-                        {(oauthEnabled || hasManagerDiscordId) && (
+                        {(oauthEnabled || (isOwner && hasManagerDiscordId)) && (
                             <button
                                 onClick={() => setExpanded(e => !e)}
                                 className="text-xs text-mist hover:text-parchment-2 transition-colors"
@@ -168,7 +174,7 @@ export function DiscordConnect({ slug, hasChannel: initialHasChannel, guildId: i
                 {expanded && (
                     <div className="mt-1 p-3 bg-surface rounded-control border border-line space-y-3">
                         <div className="flex items-center justify-between">
-                            <p className="text-xs font-semibold text-mist uppercase tracking-widest">Manager Recovery</p>
+                            <p className="text-xs font-semibold text-mist uppercase tracking-widest">{isOwner ? "Manager Recovery" : "Channel"}</p>
                             {oauthEnabled && (
                                 <button
                                     onClick={() => { setHasChannel(false); setStep('initial'); setExpanded(false); }}
@@ -178,7 +184,7 @@ export function DiscordConnect({ slug, hasChannel: initialHasChannel, guildId: i
                                 </button>
                             )}
                         </div>
-                        {hasManagerDiscordId ? (
+                        {!isOwner ? null : hasManagerDiscordId ? (
                             <div className="space-y-2">
                                 <div className="flex items-center gap-2 text-xs text-parchment-2">
                                     <CheckIcon className="w-3 h-3 shrink-0 text-discord" />
@@ -310,7 +316,7 @@ export function DiscordConnect({ slug, hasChannel: initialHasChannel, guildId: i
                 </div>
             )}
 
-            <div className="p-4 bg-surface border border-line rounded-card space-y-4">
+            {isOwner && <div className="p-4 bg-surface border border-line rounded-card space-y-4">
                 <h3 className="font-semibold text-parchment-2 text-sm flex items-center gap-2">
                     <Lock className="size-4 text-gold-bright" aria-hidden="true" />
                     Discord Manager Recovery
@@ -344,7 +350,7 @@ export function DiscordConnect({ slug, hasChannel: initialHasChannel, guildId: i
                         </a>
                     </div>
                 ) : null}
-            </div>
+            </div>}
         </div>
     );
 }

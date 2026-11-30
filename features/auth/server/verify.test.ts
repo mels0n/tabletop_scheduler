@@ -4,11 +4,14 @@ import prisma from '@/shared/lib/prisma';
 import { hashToken } from '@/shared/lib/token';
 import { signValue } from '@/shared/lib/session';
 import { ForbiddenError } from '@/shared/errors';
-import { verifyEventAdmin, requireEventAdmin, isAdminToken } from './verify';
+import { verifyEventAdmin, requireEventAdmin, requireEventOwner, verifyEventOwner, resolveEventAccess, isAdminToken } from './verify';
 
 vi.mock('@/shared/lib/prisma');
 
-const mockPrisma = prisma as unknown as { event: { findUnique: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> } };
+const mockPrisma = prisma as unknown as {
+    event: { findUnique: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> };
+    eventCoManager: { findFirst: ReturnType<typeof vi.fn> };
+};
 
 const RAW_TOKEN = 'raw-admin-token';
 const MANAGER_DISCORD = '987654321098765432';
@@ -204,5 +207,115 @@ describe('isAdminToken', () => {
         expect(isAdminToken(RAW_TOKEN, RAW_TOKEN)).toBe(true);
         expect(isAdminToken('wrong', RAW_TOKEN)).toBe(false);
         expect(isAdminToken('raw-admin-toke', RAW_TOKEN)).toBe(false);
+    });
+});
+
+describe('co-managers', () => {
+    const CO_TOKEN = 'co-manager-link-token';
+    const CO_ID = 'cm-id-1';
+    const CO_CHAT = '777000222';
+    const CO_DISCORD = '123456789012345678';
+    const cm = mockPrisma.eventCoManager;
+
+    beforeEach(() => {
+        vi.resetAllMocks();
+        useHeaders();
+        mockPrisma.event.findUnique.mockResolvedValue({
+            id: 42,
+            adminToken: hashToken(RAW_TOKEN),
+            managerChatId: MANAGER_CHAT,
+            managerDiscordId: MANAGER_DISCORD,
+        });
+        // A row exists only for the hash of CO_TOKEN on event 42; anything else finds nothing.
+        cm.findFirst.mockImplementation(async ({ where }: { where: { eventId: number; tokenHash?: string; OR?: Array<Record<string, string>> } }) => {
+            if (where.eventId !== 42) return null;
+            if (where.tokenHash) return where.tokenHash === hashToken(CO_TOKEN) ? { id: CO_ID } : null;
+            if (where.OR?.some((c) => c.chatId === CO_CHAT || c.discordId === CO_DISCORD)) return { id: CO_ID };
+            return null;
+        });
+    });
+
+    it('grants the co-manager role to a cookie token that matches a row of this event', async () => {
+        useCookies({ 'tabletop_admin_my-slug': CO_TOKEN });
+        expect(await resolveEventAccess('my-slug')).toEqual({ role: 'co-manager', coManagerId: CO_ID });
+        expect(await verifyEventAdmin('my-slug')).toBe(true);
+        expect(cm.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { eventId: 42, tokenHash: hashToken(CO_TOKEN) } }));
+    });
+
+    it('grants the co-manager role to a Bearer or x-admin-token header', async () => {
+        useCookies({});
+        useHeaders({ authorization: `Bearer ${CO_TOKEN}` });
+        expect(await resolveEventAccess('my-slug')).toEqual({ role: 'co-manager', coManagerId: CO_ID });
+        useHeaders({ 'x-admin-token': CO_TOKEN });
+        expect(await resolveEventAccess('my-slug')).toEqual({ role: 'co-manager', coManagerId: CO_ID });
+    });
+
+    it('rejects a co-manager token that belongs to another event', async () => {
+        mockPrisma.event.findUnique.mockResolvedValue({ id: 99, adminToken: hashToken(RAW_TOKEN), managerChatId: null, managerDiscordId: null });
+        useCookies({ 'tabletop_admin_my-slug': CO_TOKEN });
+        expect(await resolveEventAccess('my-slug')).toBe(false);
+        expect(cm.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { eventId: 99, tokenHash: hashToken(CO_TOKEN) } }));
+    });
+
+    it('rejects a revoked token (the row is gone)', async () => {
+        cm.findFirst.mockResolvedValue(null);
+        useCookies({ 'tabletop_admin_my-slug': CO_TOKEN });
+        expect(await resolveEventAccess('my-slug')).toBe(false);
+        expect(await verifyEventAdmin('my-slug')).toBe(false);
+    });
+
+    it('rejects the stored co-manager hash presented as the token', async () => {
+        useCookies({ 'tabletop_admin_my-slug': hashToken(CO_TOKEN) });
+        expect(await resolveEventAccess('my-slug')).toBe(false);
+    });
+
+    it('grants the co-manager role to a signed identity that matches a co-manager row', async () => {
+        useCookies({ tabletop_user_chat_id: signValue('identity:telegram', CO_CHAT) });
+        expect(await resolveEventAccess('my-slug')).toEqual({ role: 'co-manager', coManagerId: CO_ID });
+        useCookies({ tabletop_user_discord_id: signValue('identity:discord', CO_DISCORD) });
+        expect(await resolveEventAccess('my-slug')).toEqual({ role: 'co-manager', coManagerId: CO_ID });
+    });
+
+    it('ignores an unsigned identity cookie that equals a co-manager id', async () => {
+        useCookies({ tabletop_user_chat_id: CO_CHAT });
+        expect(await resolveEventAccess('my-slug')).toBe(false);
+        expect(cm.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('keeps the owner path first and unchanged: raw token, legacy plaintext (upgraded), identity', async () => {
+        useCookies({ 'tabletop_admin_my-slug': RAW_TOKEN });
+        expect(await resolveEventAccess('my-slug')).toEqual({ role: 'owner' });
+
+        mockPrisma.event.findUnique.mockResolvedValue({ id: 42, adminToken: RAW_TOKEN, managerChatId: null, managerDiscordId: null });
+        expect(await resolveEventAccess('my-slug')).toEqual({ role: 'owner' });
+        expect(mockPrisma.event.update).toHaveBeenCalledWith({
+            where: { slug: 'my-slug' },
+            data: { adminToken: hashToken(RAW_TOKEN) },
+        });
+
+        mockPrisma.event.findUnique.mockResolvedValue({ id: 42, adminToken: hashToken(RAW_TOKEN), managerChatId: MANAGER_CHAT, managerDiscordId: null });
+        useCookies({ tabletop_user_chat_id: signValue('identity:telegram', MANAGER_CHAT) });
+        expect(await resolveEventAccess('my-slug')).toEqual({ role: 'owner' });
+        expect(cm.findFirst).not.toHaveBeenCalled();
+    });
+
+    describe('requireEventOwner', () => {
+        it('resolves for the owner', async () => {
+            useCookies({ 'tabletop_admin_my-slug': RAW_TOKEN });
+            await expect(requireEventOwner('my-slug')).resolves.toBeUndefined();
+            expect(await verifyEventOwner('my-slug')).toBe(true);
+        });
+
+        it('throws ForbiddenError for a co-manager, who still passes requireEventAdmin', async () => {
+            useCookies({ 'tabletop_admin_my-slug': CO_TOKEN });
+            await expect(requireEventOwner('my-slug')).rejects.toBeInstanceOf(ForbiddenError);
+            expect(await verifyEventOwner('my-slug')).toBe(false);
+            await expect(requireEventAdmin('my-slug')).resolves.toBeUndefined();
+        });
+
+        it('throws ForbiddenError for a stranger', async () => {
+            useCookies({ 'tabletop_admin_my-slug': 'nope' });
+            await expect(requireEventOwner('my-slug')).rejects.toBeInstanceOf(ForbiddenError);
+        });
     });
 });

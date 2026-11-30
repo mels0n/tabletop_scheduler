@@ -19,6 +19,10 @@ vi.mock('@/features/auth/server/verify', async () => {
         requireEventAdmin: async (slug: string) => {
             if (!(await verifyEventAdmin(slug))) throw new ForbiddenError();
         },
+        verifyEventOwner: verifyEventAdmin,
+        requireEventOwner: async (slug: string) => {
+            if (!(await verifyEventAdmin(slug))) throw new ForbiddenError();
+        },
     };
 });
 vi.mock('@/features/notifications', () => ({
@@ -58,7 +62,7 @@ describe('recovery actions validate their arguments before any lookup', () => {
         });
 
         it('still reaches the lookup for valid arguments', async () => {
-            expect(await recoverManagerLink('abc', '@GmSteve')).toEqual({ error: 'No manager linked to this event.' });
+            expect(await recoverManagerLink('abc', '@GmSteve')).toEqual({ error: 'No manager linked to this event.', code: 'NO_MATCH' });
             expect(mockPrisma.event.findUnique).toHaveBeenCalledTimes(1);
         });
     });
