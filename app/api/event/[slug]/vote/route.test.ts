@@ -11,7 +11,7 @@ import { broadcastToEvent } from '@/features/notifications';
 import { createTxStub } from '@/shared/lib/__mocks__/prisma';
 
 vi.mock('@/shared/lib/prisma');
-// Only the transport is mocked: the real recipient list, per-recipient results and owner rule run.
+// Only the transport is mocked: the real recipient list, per-recipient results and merged delivery result run.
 vi.mock('@/features/notifications/server/deliver', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@/features/notifications/server/deliver')>()),
     sendDirectMessage: vi.fn(),
@@ -349,11 +349,11 @@ describe('POST /api/event/[slug]/vote - manager quorum alerts', () => {
 
         expect(mockSend).toHaveBeenCalledTimes(1);
         expect(mockSend.mock.calls[0][0]).toEqual({ telegramChatId: null, discordUserId: 'd-co' });
-        // The owner has no reachable platform at all, so the co-manager's DM settles the flag.
+        // The owner has no reachable platform at all, so the co-manager's DM delivers, which settles the flag.
         expect(mockEventUpdate).toHaveBeenCalledWith({ where: { id: 1 }, data: { quorumViableNotified: true } });
     });
 
-    describe('the original manager must be covered before a flag settles', () => {
+    describe('a flag settles once any manager received the alert', () => {
         const withCoManager = () =>
             mockPrisma.event.findUnique.mockResolvedValue({
                 ...baseEvent,
@@ -365,7 +365,7 @@ describe('POST /api/event/[slug]/vote - manager quorum alerts', () => {
             Promise.resolve(target.telegramChatId === '55' ? owner : co);
         const result = (telegram: unknown) => ({ telegram, discord: notLinked });
 
-        it('leaves the flag unset when the owner DM failed even though a co-manager got it', async () => {
+        it('sets the flag when the owner DM failed but a co-manager got it', async () => {
             withCoManager();
             mockSend.mockImplementation(byChat(result(failed), result(sent)));
 
@@ -373,6 +373,16 @@ describe('POST /api/event/[slug]/vote - manager quorum alerts', () => {
             await flushAfter();
 
             expect(mockSend).toHaveBeenCalledTimes(2);
+            expect(mockEventUpdate).toHaveBeenCalledWith({ where: { id: 1 }, data: { quorumViableNotified: true } });
+        });
+
+        it('leaves the flag unset when nobody received it', async () => {
+            withCoManager();
+            mockSend.mockImplementation(byChat(result(failed), result(failed)));
+
+            await POST(mockRequest(body), { params: Promise.resolve({ slug: '1' }) });
+            await flushAfter();
+
             expect(mockEventUpdate).not.toHaveBeenCalled();
         });
 
@@ -386,9 +396,9 @@ describe('POST /api/event/[slug]/vote - manager quorum alerts', () => {
             expect(mockEventUpdate).toHaveBeenCalledWith({ where: { id: 1 }, data: { quorumViableNotified: true } });
         });
 
-        it('sets the flag when the owner opted out of DMs', async () => {
+        it('sets the flag when the owner opted out of DMs and a co-manager got it', async () => {
             withCoManager();
-            mockSend.mockImplementation(byChat(result({ status: 'skipped', reason: 'opted_out' }), result(failed)));
+            mockSend.mockImplementation(byChat(result({ status: 'skipped', reason: 'opted_out' }), result(sent)));
 
             await POST(mockRequest(body), { params: Promise.resolve({ slug: '1' }) });
             await flushAfter();
@@ -396,7 +406,7 @@ describe('POST /api/event/[slug]/vote - manager quorum alerts', () => {
             expect(mockEventUpdate).toHaveBeenCalledWith({ where: { id: 1 }, data: { quorumViableNotified: true } });
         });
 
-        it('leaves both perfect-match flags unset when the owner DM failed', async () => {
+        it('sets both perfect-match flags when the owner DM failed but a co-manager got it', async () => {
             withCoManager();
             mockQuorum.mockReturnValue({ perfect: true, viable: true });
             mockSend.mockImplementation(byChat(result(failed), result(sent)));
@@ -404,7 +414,7 @@ describe('POST /api/event/[slug]/vote - manager quorum alerts', () => {
             await POST(mockRequest(body), { params: Promise.resolve({ slug: '1' }) });
             await flushAfter();
 
-            expect(mockEventUpdate).not.toHaveBeenCalled();
+            expect(mockEventUpdate).toHaveBeenCalledWith({ where: { id: 1 }, data: { quorumPerfectNotified: true, quorumViableNotified: true } });
         });
     });
 

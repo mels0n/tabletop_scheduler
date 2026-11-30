@@ -10,7 +10,7 @@ vi.mock("@/features/integrations/discord/model/discord", () => ({ sendDiscordMes
 vi.mock("@/shared/lib/prisma");
 
 import prisma from "@/shared/lib/prisma";
-import { ownerCovered, sendDirectMessageToManagers } from "./manager-delivery";
+import { sendDirectMessageToManagers } from "./manager-delivery";
 import { isDelivered } from "./deliver";
 
 const findPreference = prisma.dmPreference.findUnique as unknown as ReturnType<typeof vi.fn>;
@@ -109,60 +109,5 @@ describe("sendDirectMessageToManagers", () => {
         expect(sendDiscordDM).not.toHaveBeenCalled();
         expect(isDelivered(result)).toBe(false);
         expect(result.telegram).toEqual({ status: "skipped", reason: "not_linked" });
-    });
-
-    describe("owner outcome", () => {
-        const owner = { managerChatId: "1", coManagers: [{ chatId: "2", discordId: null }] };
-
-        it("is delivered when the owner's message landed, and covers the flag", async () => {
-            const result = await sendDirectMessageToManagers(owner, message);
-
-            expect(result.ownerOutcome).toBe("delivered");
-            expect(result.recipients.map((r) => [r.isOwner, r.target.telegramChatId])).toEqual([[true, "1"], [false, "2"]]);
-            expect(ownerCovered(result)).toBe(true);
-        });
-
-        it("is failed, and does not cover the flag, when the owner's send failed but a co-manager's landed", async () => {
-            sendTelegramMessageResult
-                .mockResolvedValueOnce({ ok: false, error: "blocked", status: 403 })
-                .mockResolvedValueOnce({ ok: true, value: 9 });
-
-            const result = await sendDirectMessageToManagers(owner, message);
-
-            expect(isDelivered(result)).toBe(true);
-            expect(result.ownerOutcome).toBe("failed");
-            expect(ownerCovered(result)).toBe(false);
-        });
-
-        it("is opted_out, and covers the flag, when the owner turned DMs off", async () => {
-            findPreference.mockImplementation(optedOut("telegram", "1"));
-
-            const result = await sendDirectMessageToManagers(owner, message);
-
-            expect(result.ownerOutcome).toBe("opted_out");
-            expect(ownerCovered(result)).toBe(true);
-        });
-
-        it("is unreachable when the owner has no platform, covered only if a co-manager got it", async () => {
-            const noOwner = { coManagers: [{ chatId: "2", discordId: null }] };
-
-            const delivered = await sendDirectMessageToManagers(noOwner, message);
-            expect(delivered.ownerOutcome).toBe("unreachable");
-            expect(delivered.recipients.map((r) => r.isOwner)).toEqual([false]);
-            expect(ownerCovered(delivered)).toBe(true);
-
-            sendTelegramMessageResult.mockResolvedValue({ ok: false, error: "blocked", status: 403 });
-            const failed = await sendDirectMessageToManagers(noOwner, message);
-            expect(ownerCovered(failed)).toBe(false);
-        });
-
-        it("is failed, not covered, when the bot is not configured for the owner's platform", async () => {
-            vi.stubEnv("TELEGRAM_BOT_TOKEN", "");
-
-            const result = await sendDirectMessageToManagers(owner, message);
-
-            expect(result.ownerOutcome).toBe("failed");
-            expect(ownerCovered(result)).toBe(false);
-        });
     });
 });
