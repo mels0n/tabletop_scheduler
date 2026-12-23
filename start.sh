@@ -79,7 +79,7 @@ case "$PRISMA_ACCEPT_DATA_LOSS" in
         ;;
 esac
 # shellcheck disable=SC2086 # PUSH_FLAGS is a list of flags, split on purpose.
-if ! npx prisma db push $PUSH_FLAGS; then
+if ! ./node_modules/.bin/prisma db push $PUSH_FLAGS; then
     echo "❌ Database schema update failed. If the output above warns about data loss, back up /app/data, then restart with PRISMA_ACCEPT_DATA_LOSS=1 to apply the change."
     exit 1
 fi

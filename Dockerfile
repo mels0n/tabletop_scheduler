@@ -73,6 +73,13 @@ ENV NEXT_PUBLIC_IS_HOSTED=false
 # Install OpenSSL for Prisma and healthcheck tooling
 RUN apk add --no-cache openssl libc6-compat wget
 
+# Nothing installs packages at run time (start.sh calls node and the Prisma CLI
+# directly), so remove the package managers the base image bundles from the
+# container filesystem. Their own dependencies would otherwise be runnable here,
+# and need patching, in every release.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
+
 
 # IO LAYER: Persistent Storage
 # The /app/data volume is the single source of truth for the SQLite database.
@@ -101,7 +108,7 @@ COPY --from=builder --chown=node:node /app/.next/static ./.next/static
 #
 # IMPLEMENTATION:
 # We explicitly copy the Prisma CLI and engines from the 'builder' stage.
-# This allows 'start.sh' to run 'npx prisma db push' against the SQLite file on
+# This allows 'start.sh' to run 'prisma db push' against the SQLite file on
 # startup (self-host has no migration history; 'db push' is the contract).
 # Self-hosting is SQLite only; start.sh refuses any other DATABASE_URL.
 #
@@ -113,8 +120,8 @@ COPY --from=builder /app/node_modules/@prisma ./node_modules/@prisma
 # trace only carries the parts server.js touches; scripts/run-data-migrations.mjs imports
 # '@prisma/client' directly, which resolves to this folder, so ship all of it.
 COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
-# Only the 'prisma' entry point is needed on PATH for 'npx prisma' (not the whole
-# .bin directory, which carries every dev tool's shim).
+# Only the 'prisma' entry point is linked, for start.sh (not the whole .bin
+# directory, which carries every dev tool's shim).
 RUN mkdir -p node_modules/.bin && \
     ln -s ../prisma/build/index.js node_modules/.bin/prisma
 
