@@ -74,8 +74,9 @@ ENV NEXT_PUBLIC_IS_HOSTED=false
 RUN apk add --no-cache openssl libc6-compat wget
 
 # Nothing installs packages at run time (start.sh calls node and the Prisma CLI
-# directly), so drop the package managers the base image bundles. Their own
-# dependencies would otherwise ship, and need patching, in every release.
+# directly), so remove the package managers the base image bundles from the
+# container filesystem. Their own dependencies would otherwise be runnable here,
+# and need patching, in every release.
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* \
     /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
 
