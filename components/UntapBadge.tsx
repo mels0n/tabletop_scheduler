@@ -1,12 +1,8 @@
-"use client";
-
 import React from 'react';
-import { usePathname } from "next/navigation";
 
 export default function UntapBadge({ type = 'Designed' }: { type?: 'Designed' | 'Hosted' | 'Built' | 'Powered' }) {
-  const isHome = usePathname() === "/";
   return (
-    <a href="https://untapweb.com" target="_blank" rel={isHome ? "noopener noreferrer" : "nofollow noopener noreferrer"} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.375em', fontSize: 'inherit', color: 'inherit', textDecoration: 'none', transition: 'color 0.2s' }}>
+    <a href="https://untapweb.com" target="_blank" rel="nofollow noopener noreferrer" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.375em', fontSize: 'inherit', color: 'inherit', textDecoration: 'none', transition: 'color 0.2s' }}>
       <svg width="1.1em" height="1.25em" viewBox="0 0 44 50" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" className="text-untap" style={{ flexShrink: 0 }}>
         <line x1="7" y1="9" x2="7" y2="31" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
         <line x1="37" y1="9" x2="37" y2="31" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
